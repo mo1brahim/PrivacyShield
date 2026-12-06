@@ -10,7 +10,10 @@
     <AssemblyName>PrivacyShield</AssemblyName>
     <RootNamespace>PrivacyShield</RootNamespace>
     <Version>1.0.0</Version>
-    <Description>Lightweight Windows 11 system tray kill-switch for Microphone, Camera, and Telemetry/Tracking.</Description>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Product>PrivacyShield</Product>
+    <Description>Lightweight Windows 11 privacy controls for microphone, camera, and selected tracking settings.</Description>
   </PropertyGroup>
 
 </Project>
