@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
+using System.Threading.Tasks;
 using Microsoft.Win32;
 
 namespace PrivacyShield;
@@ -77,7 +78,8 @@ internal static class PrivacyController
         SetRegistryValue(RegistryHive.LocalMachine, $@"{ConsentBase}\microphone", "Value", value, RegistryValueKind.String);
         SetRegistryValue(RegistryHive.CurrentUser, $@"{ConsentBase}\microphone", "Value", value, RegistryValueKind.String);
 
-        AudioHelper.SetAllMicrophonesMuted(block);
+        // Do not change endpoint mute state: it may have been set by the user
+        // before PrivacyShield was launched and cannot safely be restored here.
 
         state.MicBlocked = block;
         SaveState(state);
@@ -96,12 +98,20 @@ internal static class PrivacyController
 
             foreach (string id in cameraIds)
             {
-                if (RunCommand("pnputil.exe", "/disable-device", id) == 0 &&
-                    !state.DisabledCameraInstanceIds.Contains(id))
+                if (state.DisabledCameraInstanceIds.Contains(id))
                 {
-                    state.DisabledCameraInstanceIds.Add(id);
-                    SaveState(state);
+                    continue;
                 }
+
+                int exitCode = RunCommand("pnputil.exe", "/disable-device", id);
+                if (exitCode != 0)
+                {
+                    throw new InvalidOperationException(
+                        $"Windows could not disable camera device '{id}'. Exit code: {exitCode}. Some camera settings may already have changed.");
+                }
+
+                state.DisabledCameraInstanceIds.Add(id);
+                SaveState(state);
             }
         }
         else
@@ -114,10 +124,10 @@ internal static class PrivacyController
                     throw new InvalidOperationException(
                         $"Windows could not re-enable camera device '{id}'. Exit code: {exitCode}. The device ID was kept for another restore attempt.");
                 }
-            }
 
-            state.DisabledCameraInstanceIds.Clear();
-            SaveState(state);
+                state.DisabledCameraInstanceIds.Remove(id);
+                SaveState(state);
+            }
         }
 
         state.CameraBlocked = block;
@@ -152,8 +162,7 @@ internal static class PrivacyController
             block ? 0 : 1,
             RegistryValueKind.DWord);
 
-        // Service startup types are intentionally left unchanged. Rewriting them to
-        // "demand" during restore would overwrite the user's original configuration.
+        // Windows service startup settings are deliberately not modified.
 
         state.TrackingBlocked = block;
         SaveState(state);
