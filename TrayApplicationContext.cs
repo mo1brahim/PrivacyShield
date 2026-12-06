@@ -86,29 +86,57 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private async Task ToggleAllAsync()
     {
         bool targetBlock = !_state.IsAnyActive;
-        await RunActionAsync(() => PrivacyController.SetAll(_state, targetBlock));
+        if (!await RunActionAsync(() => PrivacyController.SetAll(_state, targetBlock)))
+        {
+            return;
+        }
 
         string statusText = targetBlock
-            ? "Privacy Shield ON: Microphone, Camera, and Tracking are now blocked."
-            : "Privacy Shield OFF: Devices and services restored.";
+            ? "Privacy Shield enabled. Check Windows settings to confirm protection."
+            : "Privacy Shield disabled. Windows access settings were set to Allow; previous custom settings are not restored.";
 
-        _trayIcon.ShowBalloonTip(2000, "PrivacyShield", statusText,
-            targetBlock ? ToolTipIcon.Info : ToolTipIcon.None);
+        _trayIcon.ShowBalloonTip(3000, "PrivacyShield", statusText, ToolTipIcon.Info);
     }
 
-    private async Task RunActionAsync(Action action)
+    private async Task<bool> RunActionAsync(Action action)
     {
-        if (_isBusy) return;
+        if (_isBusy)
+        {
+            return false;
+        }
+
         _isBusy = true;
+        SetControlsEnabled(false);
+
         try
         {
             await Task.Run(action);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            MessageBox.Show(
+                $"PrivacyShield could not complete the operation. Some settings may have been changed before the error occurred.\n\n{exception.Message}",
+                "PrivacyShield",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+            return false;
         }
         finally
         {
             _isBusy = false;
+            SetControlsEnabled(true);
             UpdateUi();
         }
+    }
+
+    private void SetControlsEnabled(bool enabled)
+    {
+        _toggleAllItem.Enabled = enabled;
+        _micItem.Enabled = enabled;
+        _camItem.Enabled = enabled;
+        _trackingItem.Enabled = enabled;
+        _startupItem.Enabled = enabled;
     }
 
     private void UpdateUi()
@@ -118,18 +146,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _trackingItem.Checked = _state.TrackingBlocked;
 
         _toggleAllItem.Text = _state.IsAnyActive
-            ? "Disable Privacy Shield (Restore All)"
-            : "Enable Privacy Shield (Block All)";
+            ? "Turn Off Privacy Shield (Set Access to Allow)"
+            : "Turn On Privacy Shield (Block All)";
 
         _trayIcon.Text = _state.IsFullShield
-            ? "PrivacyShield: PROTECTED (Mic, Cam & Tracking Blocked)"
+            ? "PrivacyShield: Protection enabled"
             : _state.IsAnyActive
-                ? "PrivacyShield: PARTIAL PROTECTION"
-                : "PrivacyShield: Normal Mode (Click to Lock)";
+                ? "PrivacyShield: Partial protection"
+                : "PrivacyShield: Protection disabled";
 
         var oldIcon = _currentIcon;
         _currentIcon = CreateShieldIcon(_state.IsAnyActive);
         _trayIcon.Icon = _currentIcon;
+
         if (oldIcon != null)
         {
             DestroyIcon(oldIcon.Handle);
@@ -140,12 +169,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private static Icon CreateShieldIcon(bool isProtected)
     {
         using var bmp = new Bitmap(32, 32);
-        using var g = Graphics.FromImage(bmp);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Color.Transparent);
+        using var graphics = Graphics.FromImage(bmp);
+        graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        graphics.Clear(Color.Transparent);
 
-        Color fillColor = isProtected ? Color.FromArgb(220, 38, 38) : Color.FromArgb(16, 185, 129);
-        Color borderColor = isProtected ? Color.FromArgb(254, 202, 202) : Color.FromArgb(209, 250, 229);
+        Color fillColor = isProtected
+            ? Color.FromArgb(220, 38, 38)
+            : Color.FromArgb(16, 185, 129);
+        Color borderColor = isProtected
+            ? Color.FromArgb(254, 202, 202)
+            : Color.FromArgb(209, 250, 229);
 
         var shieldPoints = new[]
         {
@@ -159,34 +192,29 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         using (var brush = new SolidBrush(fillColor))
         {
-            g.FillPolygon(brush, shieldPoints);
+            graphics.FillPolygon(brush, shieldPoints);
         }
+
         using (var pen = new Pen(borderColor, 2f))
         {
-            g.DrawPolygon(pen, shieldPoints);
+            graphics.DrawPolygon(pen, shieldPoints);
         }
+
+        using var symbolPen = new Pen(Color.White, 2.5f)
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round
+        };
 
         if (isProtected)
         {
-            // Draw a small white lock/slash bar in the center
-            using var whitePen = new Pen(Color.White, 2.5f)
-            {
-                StartCap = LineCap.Round,
-                EndCap = LineCap.Round
-            };
-            g.DrawLine(whitePen, 11, 11, 21, 21);
-            g.DrawLine(whitePen, 21, 11, 11, 21);
+            graphics.DrawLine(symbolPen, 11, 11, 21, 21);
+            graphics.DrawLine(symbolPen, 21, 11, 11, 21);
         }
         else
         {
-            // Draw a checkmark
-            using var whitePen = new Pen(Color.White, 2.5f)
-            {
-                StartCap = LineCap.Round,
-                EndCap = LineCap.Round,
-                LineJoin = LineJoin.Round
-            };
-            g.DrawLines(whitePen, new[]
+            graphics.DrawLines(symbolPen, new[]
             {
                 new PointF(10, 16),
                 new PointF(14, 20),
@@ -194,42 +222,55 @@ internal sealed class TrayApplicationContext : ApplicationContext
             });
         }
 
-        IntPtr hIcon = bmp.GetHicon();
-        return Icon.FromHandle(hIcon);
+        IntPtr iconHandle = bmp.GetHicon();
+        return Icon.FromHandle(iconHandle);
     }
 
     private static bool IsStartupEnabled()
     {
-        using var key = Registry.CurrentUser.OpenSubKey(StartupRunKey, false);
+        using var key = Registry.CurrentUser.OpenSubKey(StartupRunKey, writable: false);
         return key?.GetValue(AppName) != null;
     }
 
     private void ToggleStartup()
     {
-        using var key = Registry.CurrentUser.OpenSubKey(StartupRunKey, true);
-        if (key == null) return;
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(StartupRunKey, writable: true)
+                ?? throw new InvalidOperationException("Could not open the Windows startup registry key.");
 
-        if (IsStartupEnabled())
-        {
-            key.DeleteValue(AppName, false);
-            _startupItem.Checked = false;
+            if (IsStartupEnabled())
+            {
+                key.DeleteValue(AppName, throwOnMissingValue: false);
+                _startupItem.Checked = false;
+            }
+            else
+            {
+                string executablePath = Application.ExecutablePath;
+                key.SetValue(AppName, $"\"{executablePath}\"");
+                _startupItem.Checked = true;
+            }
         }
-        else
+        catch (Exception exception)
         {
-            string exePath = Application.ExecutablePath;
-            key.SetValue(AppName, $"\"{exePath}\"");
-            _startupItem.Checked = true;
+            MessageBox.Show(
+                $"Could not update the startup setting.\n\n{exception.Message}",
+                "PrivacyShield",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
         }
     }
 
     private void ExitApplication()
     {
         _trayIcon.Visible = false;
+
         if (_currentIcon != null)
         {
             DestroyIcon(_currentIcon.Handle);
             _currentIcon.Dispose();
         }
+
         _trayIcon.Dispose();
         Application.Exit();
     }

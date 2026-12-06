@@ -9,7 +9,7 @@ internal static class Program
     private const string MutexName = @"Global\PrivacyShield_SingleInstance_Mutex";
 
     [STAThread]
-    static void Main()
+    private static void Main()
     {
         using var mutex = new Mutex(true, MutexName, out bool createdNew);
         if (!createdNew)
@@ -23,6 +23,18 @@ internal static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        Application.Run(new TrayApplicationContext());
+
+        try
+        {
+            Application.Run(new TrayApplicationContext());
+        }
+        catch (Exception exception)
+        {
+            MessageBox.Show(
+                $"PrivacyShield could not start. No new protection changes were requested.\n\n{exception.Message}",
+                "PrivacyShield",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
     }
 }
