@@ -27,36 +27,40 @@ internal static class PrivacyController
     private static readonly string StateFile = Path.Combine(StateDir, "state.json");
 
     private const string ConsentBase = @"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore";
+    private const int CommandTimeoutMilliseconds = 10000;
 
     public static ShieldState LoadState()
     {
+        if (!File.Exists(StateFile))
+        {
+            return new ShieldState();
+        }
+
         try
         {
-            if (File.Exists(StateFile))
-            {
-                string json = File.ReadAllText(StateFile);
-                return JsonSerializer.Deserialize<ShieldState>(json) ?? new ShieldState();
-            }
+            string json = File.ReadAllText(StateFile);
+            return JsonSerializer.Deserialize<ShieldState>(json)
+                ?? throw new InvalidDataException("The saved PrivacyShield state is empty.");
         }
-        catch
+        catch (JsonException exception)
         {
-            // Return default state if corrupted
+            throw new InvalidDataException(
+                $"The saved PrivacyShield state is invalid. It was not overwritten. File: {StateFile}",
+                exception);
         }
-        return new ShieldState();
     }
 
     public static void SaveState(ShieldState state)
     {
-        try
-        {
-            Directory.CreateDirectory(StateDir);
-            string json = JsonSerializer.Serialize(state, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(StateFile, json);
-        }
-        catch
-        {
-            // Ignore persistence errors
-        }
+        Directory.CreateDirectory(StateDir);
+
+        string temporaryFile = StateFile + ".tmp";
+        string json = JsonSerializer.Serialize(
+            state,
+            new JsonSerializerOptions { WriteIndented = true });
+
+        File.WriteAllText(temporaryFile, json);
+        File.Move(temporaryFile, StateFile, overwrite: true);
     }
 
     public static void SetAll(ShieldState state, bool block)
@@ -64,14 +68,15 @@ internal static class PrivacyController
         SetMicrophone(state, block);
         SetCamera(state, block);
         SetTracking(state, block);
-        SaveState(state);
     }
 
     public static void SetMicrophone(ShieldState state, bool block)
     {
         string value = block ? "Deny" : "Allow";
+
         SetRegistryValue(RegistryHive.LocalMachine, $@"{ConsentBase}\microphone", "Value", value, RegistryValueKind.String);
         SetRegistryValue(RegistryHive.CurrentUser, $@"{ConsentBase}\microphone", "Value", value, RegistryValueKind.String);
+
         AudioHelper.SetAllMicrophonesMuted(block);
 
         state.MicBlocked = block;
@@ -81,20 +86,21 @@ internal static class PrivacyController
     public static void SetCamera(ShieldState state, bool block)
     {
         string value = block ? "Deny" : "Allow";
+
         SetRegistryValue(RegistryHive.LocalMachine, $@"{ConsentBase}\webcam", "Value", value, RegistryValueKind.String);
         SetRegistryValue(RegistryHive.CurrentUser, $@"{ConsentBase}\webcam", "Value", value, RegistryValueKind.String);
 
         if (block)
         {
-            var cameraIds = GetConnectedCameraInstanceIds();
+            List<string> cameraIds = GetConnectedCameraInstanceIds();
+
             foreach (string id in cameraIds)
             {
-                if (RunPnpUtil($"/disable-device \"{id}\""))
+                if (RunCommand("pnputil.exe", "/disable-device", id) == 0 &&
+                    !state.DisabledCameraInstanceIds.Contains(id))
                 {
-                    if (!state.DisabledCameraInstanceIds.Contains(id))
-                    {
-                        state.DisabledCameraInstanceIds.Add(id);
-                    }
+                    state.DisabledCameraInstanceIds.Add(id);
+                    SaveState(state);
                 }
             }
         }
@@ -102,9 +108,16 @@ internal static class PrivacyController
         {
             foreach (string id in state.DisabledCameraInstanceIds)
             {
-                RunPnpUtil($"/enable-device \"{id}\"");
+                int exitCode = RunCommand("pnputil.exe", "/enable-device", id);
+                if (exitCode != 0)
+                {
+                    throw new InvalidOperationException(
+                        $"Windows could not re-enable camera device '{id}'. Exit code: {exitCode}. The device ID was kept for another restore attempt.");
+                }
             }
+
             state.DisabledCameraInstanceIds.Clear();
+            SaveState(state);
         }
 
         state.CameraBlocked = block;
@@ -113,12 +126,11 @@ internal static class PrivacyController
 
     public static void SetTracking(ShieldState state, bool block)
     {
-        // 1. Location access
-        string locValue = block ? "Deny" : "Allow";
-        SetRegistryValue(RegistryHive.LocalMachine, $@"{ConsentBase}\location", "Value", locValue, RegistryValueKind.String);
-        SetRegistryValue(RegistryHive.CurrentUser, $@"{ConsentBase}\location", "Value", locValue, RegistryValueKind.String);
+        string locationValue = block ? "Deny" : "Allow";
 
-        // 2. Advertising ID
+        SetRegistryValue(RegistryHive.LocalMachine, $@"{ConsentBase}\location", "Value", locationValue, RegistryValueKind.String);
+        SetRegistryValue(RegistryHive.CurrentUser, $@"{ConsentBase}\location", "Value", locationValue, RegistryValueKind.String);
+
         SetRegistryValue(
             RegistryHive.CurrentUser,
             @"Software\Microsoft\Windows\CurrentVersion\AdvertisingInfo",
@@ -126,7 +138,6 @@ internal static class PrivacyController
             block ? 0 : 1,
             RegistryValueKind.DWord);
 
-        // 3. Windows Telemetry Policy
         SetRegistryValue(
             RegistryHive.LocalMachine,
             @"SOFTWARE\Policies\Microsoft\Windows\DataCollection",
@@ -134,7 +145,6 @@ internal static class PrivacyController
             block ? 0 : 1,
             RegistryValueKind.DWord);
 
-        // 4. Activity History Publishing
         SetRegistryValue(
             RegistryHive.LocalMachine,
             @"SOFTWARE\Policies\Microsoft\Windows\System",
@@ -142,24 +152,8 @@ internal static class PrivacyController
             block ? 0 : 1,
             RegistryValueKind.DWord);
 
-        // 5. Telemetry & Geolocation Services
-        string[] services = { "DiagTrack", "dmwappushservice", "lfsvc" };
-        foreach (string svc in services)
-        {
-            if (block)
-            {
-                RunCommand("sc.exe", $"stop {svc}");
-                RunCommand("sc.exe", $"config {svc} start= disabled");
-            }
-            else
-            {
-                RunCommand("sc.exe", $"config {svc} start= demand");
-                if (svc == "DiagTrack")
-                {
-                    RunCommand("sc.exe", $"start {svc}");
-                }
-            }
-        }
+        // Service startup types are intentionally left unchanged. Rewriting them to
+        // "demand" during restore would overwrite the user's original configuration.
 
         state.TrackingBlocked = block;
         SaveState(state);
@@ -167,79 +161,94 @@ internal static class PrivacyController
 
     private static List<string> GetConnectedCameraInstanceIds()
     {
-        var ids = new List<string>();
-        try
+        CommandResult result = RunCommandWithOutput(
+            "pnputil.exe",
+            "/enum-devices",
+            "/class",
+            "Camera",
+            "/connected");
+
+        if (result.ExitCode != 0)
         {
-            string output = RunCommandWithOutput("pnputil.exe", "/enum-devices /class Camera /connected");
-            foreach (string rawLine in output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            throw new InvalidOperationException(
+                $"Windows could not enumerate camera devices. {result.Error}");
+        }
+
+        var ids = new List<string>();
+
+        foreach (string rawLine in result.Output.Split(
+            new[] { '\r', '\n' },
+            StringSplitOptions.RemoveEmptyEntries))
+        {
+            string line = rawLine.Trim();
+
+            if (line.StartsWith("Instance ID:", StringComparison.OrdinalIgnoreCase))
             {
-                string line = rawLine.Trim();
-                if (line.StartsWith("Instance ID:", StringComparison.OrdinalIgnoreCase))
+                string id = line["Instance ID:".Length..].Trim();
+
+                if (!string.IsNullOrWhiteSpace(id))
                 {
-                    string id = line.Substring("Instance ID:".Length).Trim();
-                    if (!string.IsNullOrWhiteSpace(id))
-                    {
-                        ids.Add(id);
-                    }
+                    ids.Add(id);
                 }
             }
         }
-        catch
-        {
-            // Ignore enumeration errors
-        }
+
         return ids;
     }
 
-    private static bool RunPnpUtil(string arguments)
+    private static int RunCommand(string fileName, params string[] arguments)
     {
-        return RunCommand("pnputil.exe", arguments) == 0;
+        return RunCommandWithOutput(fileName, arguments).ExitCode;
     }
 
-    private static int RunCommand(string fileName, string arguments)
-    {
-        try
-        {
-            using var process = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = fileName,
-                    Arguments = arguments,
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true
-                }
-            };
-            process.Start();
-            process.WaitForExit(5000);
-            return process.ExitCode;
-        }
-        catch
-        {
-            return -1;
-        }
-    }
-
-    private static string RunCommandWithOutput(string fileName, string arguments)
+    private static CommandResult RunCommandWithOutput(string fileName, params string[] arguments)
     {
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo
             {
                 FileName = fileName,
-                Arguments = arguments,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             }
         };
-        process.Start();
-        string output = process.StandardOutput.ReadToEnd();
-        process.WaitForExit(5000);
-        return output;
+
+        foreach (string argument in arguments)
+        {
+            process.StartInfo.ArgumentList.Add(argument);
+        }
+
+        try
+        {
+            process.Start();
+
+            Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> errorTask = process.StandardError.ReadToEndAsync();
+
+            if (!process.WaitForExit(CommandTimeoutMilliseconds))
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit();
+
+                throw new TimeoutException(
+                    $"Command '{fileName}' exceeded the {CommandTimeoutMilliseconds / 1000}-second timeout.");
+            }
+
+            Task.WaitAll(outputTask, errorTask);
+
+            return new CommandResult(
+                process.ExitCode,
+                outputTask.Result,
+                errorTask.Result.Trim());
+        }
+        catch (System.ComponentModel.Win32Exception exception)
+        {
+            throw new InvalidOperationException(
+                $"Could not start '{fileName}'. Make sure it is available on this version of Windows.",
+                exception);
+        }
     }
 
     private static void SetRegistryValue(
@@ -252,12 +261,21 @@ internal static class PrivacyController
         try
         {
             using var baseKey = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
-            using var key = baseKey.CreateSubKey(subKeyPath, writable: true);
-            key?.SetValue(valueName, value, kind);
+            using var key = baseKey.CreateSubKey(subKeyPath, writable: true)
+                ?? throw new InvalidOperationException($"Could not open registry key '{subKeyPath}'.");
+
+            key.SetValue(valueName, value, kind);
         }
-        catch
+        catch (Exception exception) when (
+            exception is UnauthorizedAccessException ||
+            exception is System.Security.SecurityException ||
+            exception is IOException)
         {
-            // Ignore if key is restricted
+            throw new InvalidOperationException(
+                $"Could not update the Windows registry value '{hive}\\{subKeyPath}\\{valueName}'.",
+                exception);
         }
     }
+
+    private sealed record CommandResult(int ExitCode, string Output, string Error);
 }
