@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>PrivacyShield</AssemblyName>
+    <RootNamespace>PrivacyShield</RootNamespace>
+    <Version>1.0.0</Version>
+    <Description>Lightweight Windows 11 system tray kill-switch for Microphone, Camera, and Telemetry/Tracking.</Description>
+  </PropertyGroup>
+
+</Project>
