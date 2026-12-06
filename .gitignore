@@ -1,6 +1,15 @@
+# Build output
 bin/
 obj/
+publish/
+artifacts/
+
+# IDE and editor files
 .vs/
+.vscode/
 *.user
 *.suo
-publish/
+
+# OS files
+.DS_Store
+Thumbs.db
