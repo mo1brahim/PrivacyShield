@@ -1,6 +1,6 @@
 # PrivacyShield
 
-PrivacyShield is a lightweight Windows 11 system-tray utility for quickly blocking microphone access, camera access, and selected Windows tracking settings.
+PrivacyShield is a lightweight Windows 11 system-tray utility for changing microphone, camera, and selected Windows privacy settings.
 
 ## Download and run
 
@@ -8,44 +8,46 @@ PrivacyShield is a lightweight Windows 11 system-tray utility for quickly blocki
 
 1. Open the [latest release](https://github.com/mo1brahim/PrivacyShield/releases/latest).
 2. Download `PrivacyShield-win-x64.exe`.
-3. Run the downloaded file. Windows will ask for administrator permission because changing device and system privacy settings requires elevation.
+3. Run the downloaded file and approve the Windows administrator prompt.
 4. Find the shield icon in the Windows notification area (system tray).
 
-> **Platform:** Windows 11, 64-bit (x64). The published executable is self-contained and includes the .NET runtime.
+> **Platform:** Windows 11, 64-bit (x64). The release executable is self-contained and includes the .NET runtime.
 
 If Windows SmartScreen displays an unfamiliar-app warning, verify that the file came from this repository's official GitHub Releases page before choosing whether to run it. The application is currently not code-signed.
 
-## What it does
+## Features
 
-- **Microphone:** changes Windows microphone access permissions and mutes active recording endpoints.
-- **Camera:** changes Windows camera access permissions and attempts to disable connected camera devices.
-- **Tracking settings:** changes selected location, advertising ID, telemetry policy, activity-history policy, and related Windows services.
-- **System tray:** use the left mouse button to toggle all protections; right-click for individual controls and startup options.
+- **Microphone:** changes Windows microphone app-access permissions. It does not change the microphone's volume or mute state.
+- **Camera:** changes Windows camera app-access permissions and attempts to disable connected camera devices through Windows Device Management.
+- **Privacy settings:** changes selected location, advertising ID, telemetry policy, and activity-history policy registry values.
+- **System tray:** left-click to toggle all protections; right-click for individual controls and startup options.
 - **Single instance:** prevents multiple copies from running at the same time.
 
-## Important behavior
+## Important limitations
 
-- The application requires administrator permission for system-wide changes.
-- Windows editions, policies, device drivers, and updates can affect which settings can be changed.
-- The restore action writes Windows' enabled/allowed values; it does **not** snapshot and restore every custom value that existed before PrivacyShield was used.
-- Camera device disabling is best-effort. Some cameras or drivers may not support the requested operation.
-- The tray status reflects the application's saved state, not a live audit of every Windows setting. Verify important privacy settings in Windows after applying changes.
+- Administrator permission is required for system-wide changes.
+- Windows editions, organization policies, device drivers, and Windows updates can affect which settings are available.
+- Turning protection off writes Windows access settings to **Allow/enabled**. It does **not** restore the exact values that existed before PrivacyShield was used. Check and reconfigure any custom privacy settings afterward.
+- PrivacyShield does not change Windows service startup types or stop telemetry/location services.
+- Camera device disabling is best-effort. If Windows cannot disable or re-enable a camera, the app reports an error and keeps the pending device ID for another restore attempt.
+- The tray icon reflects the app's saved operation state, not a live audit of every Windows setting. Verify important settings in Windows after applying changes.
+- If an operation fails partway through, some settings may already have changed. The app displays an error; inspect Windows privacy settings before retrying.
 
 ## Build from source
 
 Building is optional. Most users should download the ready-to-run executable from Releases.
 
-Requirements for developers:
+Developer requirements:
 - Windows 11 x64
 - .NET 8 SDK
 
-Run the following from the repository directory:
+Build:
 
 ```powershell
 dotnet build .\PrivacyShield.csproj -c Release
 ```
 
-To create the same standalone executable distributed in Releases:
+Publish the standalone executable:
 
 ```powershell
 .\scripts\publish.ps1
@@ -57,8 +59,8 @@ The output is written to `publish\win-x64\PrivacyShield.exe`.
 
 - Project: .NET 8 Windows Forms
 - External NuGet packages: none
-- Target runtime for official releases: `win-x64`
-- CI builds the standalone executable on pushes and pull requests to `main`.
+- Official release target: `win-x64`
+- GitHub Actions builds the standalone executable on pushes and pull requests to `main`.
 - Pushing a version tag such as `v1.0.1` creates a GitHub Release with the executable attached.
 
 ## License
