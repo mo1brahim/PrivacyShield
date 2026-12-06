@@ -116,8 +116,9 @@ internal static class PrivacyController
         }
         else
         {
-            foreach (string id in state.DisabledCameraInstanceIds)
+            while (state.DisabledCameraInstanceIds.Count > 0)
             {
+                string id = state.DisabledCameraInstanceIds[0];
                 int exitCode = RunCommand("pnputil.exe", "/enable-device", id);
                 if (exitCode != 0)
                 {
@@ -125,7 +126,7 @@ internal static class PrivacyController
                         $"Windows could not re-enable camera device '{id}'. Exit code: {exitCode}. The device ID was kept for another restore attempt.");
                 }
 
-                state.DisabledCameraInstanceIds.Remove(id);
+                state.DisabledCameraInstanceIds.RemoveAt(0);
                 SaveState(state);
             }
         }
