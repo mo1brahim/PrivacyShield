@@ -219,4 +219,4 @@ internal sealed class MainForm : Form
         return panel;
     }
 
-}\n
+}
