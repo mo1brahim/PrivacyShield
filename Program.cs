@@ -26,7 +26,9 @@ internal static class Program
 
         try
         {
-            Application.Run(new TrayApplicationContext());
+            var applicationContext = new TrayApplicationContext();
+            applicationContext.ShowMainWindow();
+            Application.Run(applicationContext);
         }
         catch (Exception exception)
         {

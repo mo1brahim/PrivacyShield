@@ -20,7 +20,8 @@ If Windows SmartScreen displays an unfamiliar-app warning, verify that the file 
 - **Microphone:** changes Windows microphone app-access permissions. It does not change the microphone's volume or mute state.
 - **Camera:** changes Windows camera app-access permissions and attempts to disable connected camera devices through Windows Device Management.
 - **Privacy settings:** changes selected location, advertising ID, telemetry policy, and activity-history policy registry values.
-- **System tray:** left-click to toggle all protections; right-click for individual controls and startup options.
+- **Dashboard:** opens automatically when PrivacyShield starts, with clear controls for microphone, camera, tracking, and startup behavior.
+- **System tray:** left-click the shield icon to reopen the dashboard; right-click for quick controls and startup options.
 - **Single instance:** prevents multiple copies from running at the same time.
 
 ## Important limitations
