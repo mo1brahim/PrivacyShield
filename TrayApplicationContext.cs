@@ -24,6 +24,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private readonly ToolStripMenuItem _startupItem;
 
     private Icon? _currentIcon;
+    private MainForm? _mainForm;
 
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     private static extern bool DestroyIcon(IntPtr handle);
@@ -51,12 +52,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             Checked = IsStartupEnabled()
         };
-        _startupItem.Click += (_, _) => ToggleStartup();
+        _startupItem.Click += (_, _) => SetStartupEnabled(!_startupItem.Checked);
+
+        var openItem = new ToolStripMenuItem("Open PrivacyShield");
+        openItem.Click += (_, _) => ShowMainWindow();
 
         var exitItem = new ToolStripMenuItem("Exit");
         exitItem.Click += (_, _) => ExitApplication();
 
         var menu = new ContextMenuStrip();
+        menu.Items.Add(openItem);
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_toggleAllItem);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(_micItem);
@@ -76,7 +82,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             if (e.Button == MouseButtons.Left)
             {
-                await ToggleAllAsync();
+                ShowMainWindow();
             }
         };
 
@@ -263,7 +269,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private void ExitApplication()
     {
-        _trayIcon.Visible = false;
+        _mainForm?.Close();\n        _mainForm?.Dispose();\n        _trayIcon.Visible = false;
 
         if (_currentIcon != null)
         {
