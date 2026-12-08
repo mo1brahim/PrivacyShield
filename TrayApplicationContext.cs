@@ -88,7 +88,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
         UpdateUi();
     }
 
-    private void ShowMainWindow()
+    public void ShowMainWindow()
     {
         _mainForm ??= new MainForm(
             _state,
