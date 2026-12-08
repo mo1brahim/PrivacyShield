@@ -2,19 +2,24 @@ using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using Microsoft.Win32;
+using PrivacyShield.Core.Models;
+using PrivacyShield.Core.Services;
 
 namespace PrivacyShield;
 
 internal sealed class TrayApplicationContext : ApplicationContext
 {
-    private const string StartupRunKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
-    private const string AppName = "PrivacyShield";
-
     private readonly NotifyIcon _trayIcon;
+    private readonly PrivacyController _controller;
     private readonly ShieldState _state;
+    private readonly string _stateFilePath;
+    private readonly string? _startupWarning;
+    private readonly SynchronizationContext _uiContext;
+    private readonly CancellationTokenSource _shutdownCts = new();
+
     private readonly ToolStripMenuItem _toggleAllItem;
     private readonly ToolStripMenuItem _micItem;
     private readonly ToolStripMenuItem _camItem;
@@ -28,28 +33,40 @@ internal sealed class TrayApplicationContext : ApplicationContext
     [DllImport("user32.dll", CharSet = CharSet.Auto)]
     private static extern bool DestroyIcon(IntPtr handle);
 
-    public TrayApplicationContext()
+    public TrayApplicationContext(EventWaitHandle? showWindowEvent)
     {
-        _state = PrivacyController.LoadState();
+        _uiContext = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
+
+        var stateStore = new JsonStateStore();
+        _stateFilePath = stateStore.StateFilePath;
+        _controller = new PrivacyController(
+            new WindowsRegistryService(),
+            new ProcessRunner(),
+            stateStore);
+
+        StateLoadResult loadResult = _controller.LoadState();
+        _state = loadResult.State;
+        _startupWarning = loadResult.WarningMessage;
 
         _toggleAllItem = new ToolStripMenuItem();
-        _toggleAllItem.Click += async (_, _) => await ToggleAllAsync();
+        _toggleAllItem.Click += async (_, _) => await RunTrayActionAsync(() =>
+            _controller.SetAllAsync(_state, !_state.IsAnyActive), showBalloon: true);
 
         _micItem = new ToolStripMenuItem("Block Microphone");
-        _micItem.Click += async (_, _) => await RunActionAsync(() =>
-            PrivacyController.SetMicrophone(_state, !_state.MicBlocked));
+        _micItem.Click += async (_, _) => await RunTrayActionAsync(() =>
+            _controller.SetMicrophoneAsync(_state, !_state.MicBlocked));
 
         _camItem = new ToolStripMenuItem("Disable Camera");
-        _camItem.Click += async (_, _) => await RunActionAsync(() =>
-            PrivacyController.SetCamera(_state, !_state.CameraBlocked));
+        _camItem.Click += async (_, _) => await RunTrayActionAsync(() =>
+            _controller.SetCameraAsync(_state, !_state.CameraBlocked));
 
         _trackingItem = new ToolStripMenuItem("Block Tracking & Telemetry");
-        _trackingItem.Click += async (_, _) => await RunActionAsync(() =>
-            PrivacyController.SetTracking(_state, !_state.TrackingBlocked));
+        _trackingItem.Click += async (_, _) => await RunTrayActionAsync(() =>
+            _controller.SetTrackingAsync(_state, !_state.TrackingBlocked));
 
         _startupItem = new ToolStripMenuItem("Run at Windows Startup")
         {
-            Checked = IsStartupEnabled()
+            Checked = IsStartupEnabledSafe()
         };
         _startupItem.Click += (_, _) => SetStartupEnabled(!_startupItem.Checked);
 
@@ -85,67 +102,96 @@ internal sealed class TrayApplicationContext : ApplicationContext
         };
         _trayIcon.DoubleClick += (_, _) => ShowMainWindow();
 
-        UpdateUi();
+        UpdateTrayUi();
+
+        if (showWindowEvent != null)
+        {
+            StartActivationListener(showWindowEvent);
+        }
+
+        ShowMainWindow();
     }
 
     public void ShowMainWindow()
     {
-        _mainForm ??= new MainForm(
-            _state,
-            ToggleAllFromWindowAsync,
-            ToggleMicrophoneFromWindowAsync,
-            ToggleCameraFromWindowAsync,
-            ToggleTrackingFromWindowAsync,
-            IsStartupEnabled,
-            SetStartupEnabled);
-
-        if (!_mainForm.Visible)
+        if (_mainForm == null || _mainForm.IsDisposed)
         {
-            _mainForm.Show();
+            _mainForm = new MainForm(
+                _state,
+                _stateFilePath,
+                () => ExecuteControllerActionAsync(() => _controller.SetAllAsync(_state, !_state.IsAnyActive)),
+                () => ExecuteControllerActionAsync(() => _controller.SetMicrophoneAsync(_state, !_state.MicBlocked)),
+                () => ExecuteControllerActionAsync(() => _controller.SetCameraAsync(_state, !_state.CameraBlocked)),
+                () => ExecuteControllerActionAsync(() => _controller.SetTrackingAsync(_state, !_state.TrackingBlocked)),
+                () => _controller.ReadSystemSnapshot(_state),
+                IsStartupEnabledSafe,
+                SetStartupEnabled,
+                SetTheme,
+                SetMinimizeToTray,
+                ExitApplication);
+
+            if (!string.IsNullOrWhiteSpace(_startupWarning))
+            {
+                _mainForm.ShowBanner(_startupWarning, ActivityLevel.Warning);
+                _mainForm.RecordStartupInfo("State Load Warning", _startupWarning, ActivityLevel.Warning);
+            }
         }
 
-        if (_mainForm.WindowState == FormWindowState.Minimized)
-        {
-            _mainForm.WindowState = FormWindowState.Normal;
-        }
-
-        _mainForm.RefreshState();
-        _mainForm.RefreshStartupState();
-        _mainForm.Activate();
+        _mainForm.RefreshAll();
+        _mainForm.BringToForeground();
     }
 
-    private Task<bool> ToggleAllFromWindowAsync() =>
-        RunActionAsync(() => PrivacyController.SetAll(_state, !_state.IsAnyActive));
-
-    private Task<bool> ToggleMicrophoneFromWindowAsync() =>
-        RunActionAsync(() => PrivacyController.SetMicrophone(_state, !_state.MicBlocked));
-
-    private Task<bool> ToggleCameraFromWindowAsync() =>
-        RunActionAsync(() => PrivacyController.SetCamera(_state, !_state.CameraBlocked));
-
-    private Task<bool> ToggleTrackingFromWindowAsync() =>
-        RunActionAsync(() => PrivacyController.SetTracking(_state, !_state.TrackingBlocked));
-
-    private async Task ToggleAllAsync()
+    private void StartActivationListener(EventWaitHandle showWindowEvent)
     {
-        bool targetBlock = !_state.IsAnyActive;
-        if (!await RunActionAsync(() => PrivacyController.SetAll(_state, targetBlock)))
+        var listenerThread = new Thread(() =>
+        {
+            WaitHandle[] handles = { showWindowEvent, _shutdownCts.Token.WaitHandle };
+            while (!_shutdownCts.IsCancellationRequested)
+            {
+                int signaled = WaitHandle.WaitAny(handles);
+                if (signaled == 0 && !_shutdownCts.IsCancellationRequested)
+                {
+                    _uiContext.Post(_ => ShowMainWindow(), null);
+                }
+                else
+                {
+                    break;
+                }
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "PrivacyShield.ActivationListener"
+        };
+
+        listenerThread.Start();
+    }
+
+    private async Task RunTrayActionAsync(Func<Task<OperationResult>> action, bool showBalloon = false)
+    {
+        OperationResult? result = await ExecuteControllerActionAsync(action);
+        if (result == null)
         {
             return;
         }
 
-        string statusText = targetBlock
-            ? "Privacy Shield enabled. Check Windows settings to confirm protection."
-            : "Privacy Shield disabled. Windows access settings were set to Allow; previous custom settings are not restored.";
+        _mainForm?.RecordOperation(result);
+        _mainForm?.RefreshAll();
 
-        _trayIcon.ShowBalloonTip(3000, "PrivacyShield", statusText, ToolTipIcon.Info);
+        if (showBalloon)
+        {
+            ToolTipIcon icon = result.Success
+                ? (result.Warnings.Count > 0 ? ToolTipIcon.Warning : ToolTipIcon.Info)
+                : ToolTipIcon.Error;
+            _trayIcon.ShowBalloonTip(3000, "PrivacyShield", result.Summary, icon);
+        }
     }
 
-    private async Task<bool> RunActionAsync(Action action)
+    private async Task<OperationResult?> ExecuteControllerActionAsync(Func<Task<OperationResult>> action)
     {
         if (_isBusy)
         {
-            return false;
+            return null;
         }
 
         _isBusy = true;
@@ -153,23 +199,36 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         try
         {
-            await Task.Run(action);
-            return true;
+            OperationResult result = await action();
+            if (!result.Success)
+            {
+                ShowOwnedMessage(
+                    $"{result.Summary}\n\n{string.Join("\n", result.Errors)}",
+                    "PrivacyShield",
+                    MessageBoxIcon.Warning);
+            }
+
+            return result;
         }
         catch (Exception exception)
         {
-            MessageBox.Show(
-                $"PrivacyShield could not complete the operation. Some settings may have been changed before the error occurred.\n\n{exception.Message}",
+            ShowOwnedMessage(
+                $"PrivacyShield could not complete the operation.\n\n{exception.Message}",
                 "PrivacyShield",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Warning);
-            return false;
+                MessageBoxIcon.Error);
+            return new OperationResult(
+                false,
+                "Operation Failed",
+                exception.Message,
+                Array.Empty<string>(),
+                new[] { exception.Message },
+                DateTimeOffset.Now);
         }
         finally
         {
             _isBusy = false;
             SetControlsEnabled(true);
-            UpdateUi();
+            UpdateTrayUi();
             _mainForm?.RefreshState();
         }
     }
@@ -181,20 +240,17 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _camItem.Enabled = enabled;
         _trackingItem.Enabled = enabled;
         _startupItem.Enabled = enabled;
-        if (_mainForm != null)
-        {
-            _mainForm.SetActionsEnabled(enabled);
-        }
+        _mainForm?.SetActionsEnabled(enabled);
     }
 
-    private void UpdateUi()
+    private void UpdateTrayUi()
     {
         _micItem.Checked = _state.MicBlocked;
         _camItem.Checked = _state.CameraBlocked;
         _trackingItem.Checked = _state.TrackingBlocked;
 
         _toggleAllItem.Text = _state.IsAnyActive
-            ? "Turn Off Privacy Shield (Set Access to Allow)"
+            ? "Turn Off & Restore Privacy Shield"
             : "Turn On Privacy Shield (Block All)";
 
         _trayIcon.Text = _state.IsFullShield
@@ -222,11 +278,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         graphics.Clear(Color.Transparent);
 
         Color fillColor = isProtected
-            ? Color.FromArgb(220, 38, 38)
-            : Color.FromArgb(16, 185, 129);
+            ? Color.FromArgb(15, 118, 110)
+            : Color.FromArgb(100, 116, 139);
         Color borderColor = isProtected
-            ? Color.FromArgb(254, 202, 202)
-            : Color.FromArgb(209, 250, 229);
+            ? Color.FromArgb(204, 251, 241)
+            : Color.FromArgb(226, 232, 240);
 
         var points = new[]
         {
@@ -253,72 +309,117 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         if (isProtected)
         {
-            graphics.DrawLine(symbolPen, 11, 11, 21, 21);
-            graphics.DrawLine(symbolPen, 21, 11, 11, 21);
-        }
-        else
-        {
             graphics.DrawLines(symbolPen, new[]
             {
                 new PointF(10, 16), new PointF(14, 20), new PointF(22, 11)
             });
+        }
+        else
+        {
+            graphics.DrawLine(symbolPen, 11, 11, 21, 21);
+            graphics.DrawLine(symbolPen, 21, 11, 11, 21);
         }
 
         IntPtr iconHandle = bitmap.GetHicon();
         return Icon.FromHandle(iconHandle);
     }
 
-    private static bool IsStartupEnabled()
+    private static bool IsStartupEnabledSafe()
     {
-        using var key = Registry.CurrentUser.OpenSubKey(StartupRunKey, writable: false);
-        return key?.GetValue(AppName) != null;
+        try
+        {
+            return WindowsRegistryService.IsStartupEnabled();
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private void SetStartupEnabled(bool enabled)
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(StartupRunKey, writable: true)
-                ?? throw new InvalidOperationException("Could not open the Windows startup registry key.");
-
-            if (enabled)
-            {
-                string executablePath = Application.ExecutablePath;
-                key.SetValue(AppName, $"\\"{executablePath}\\"");
-            }
-            else
-            {
-                key.DeleteValue(AppName, throwOnMissingValue: false);
-            }
-
+            WindowsRegistryService.SetStartupEnabled(enabled, Application.ExecutablePath);
             _startupItem.Checked = enabled;
             _mainForm?.RefreshStartupState();
+            _mainForm?.RecordStartupInfo(
+                "Startup Setting",
+                enabled ? "Enabled run at Windows startup." : "Disabled run at Windows startup.",
+                ActivityLevel.Success);
         }
         catch (Exception exception)
         {
-            MessageBox.Show(
+            ShowOwnedMessage(
                 $"Could not update the startup setting.\n\n{exception.Message}",
                 "PrivacyShield",
-                MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
-            _startupItem.Checked = IsStartupEnabled();
+            _startupItem.Checked = IsStartupEnabledSafe();
             _mainForm?.RefreshStartupState();
+        }
+    }
+
+    private void SetTheme(ThemePreference theme)
+    {
+        _state.Theme = theme;
+        try
+        {
+            _controller.SavePreferences(_state);
+        }
+        catch (Exception exception)
+        {
+            _mainForm?.ShowBanner($"Could not save theme preference: {exception.Message}", ActivityLevel.Warning);
+        }
+    }
+
+    private void SetMinimizeToTray(bool minimize)
+    {
+        _state.MinimizeToTrayOnClose = minimize;
+        try
+        {
+            _controller.SavePreferences(_state);
+        }
+        catch (Exception exception)
+        {
+            _mainForm?.ShowBanner($"Could not save tray preference: {exception.Message}", ActivityLevel.Warning);
+        }
+    }
+
+    private void ShowOwnedMessage(string text, string caption, MessageBoxIcon icon)
+    {
+        if (_mainForm != null && !_mainForm.IsDisposed && _mainForm.Visible)
+        {
+            MessageBox.Show(_mainForm, text, caption, MessageBoxButtons.OK, icon);
+        }
+        else
+        {
+            MessageBox.Show(text, caption, MessageBoxButtons.OK, icon);
         }
     }
 
     private void ExitApplication()
     {
-        _mainForm?.Close();
-        _mainForm?.Dispose();
+        _shutdownCts.Cancel();
+
+        if (_mainForm != null && !_mainForm.IsDisposed)
+        {
+            _mainForm.AllowClose();
+            _mainForm.Close();
+            _mainForm.Dispose();
+        }
+
         _trayIcon.Visible = false;
 
         if (_currentIcon != null)
         {
             DestroyIcon(_currentIcon.Handle);
             _currentIcon.Dispose();
+            _currentIcon = null;
         }
 
         _trayIcon.Dispose();
+        _controller.Dispose();
+        _shutdownCts.Dispose();
         Application.Exit();
     }
 }

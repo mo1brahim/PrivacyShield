@@ -7,6 +7,7 @@ namespace PrivacyShield;
 internal static class Program
 {
     private const string MutexName = @"Global\PrivacyShield_SingleInstance_Mutex";
+    private const string ShowWindowEventName = @"Global\PrivacyShield_ShowWindow_Event";
 
     [STAThread]
     private static void Main()
@@ -14,26 +15,37 @@ internal static class Program
         using var mutex = new Mutex(true, MutexName, out bool createdNew);
         if (!createdNew)
         {
-            MessageBox.Show(
-                "PrivacyShield is already running in the system tray.",
-                "PrivacyShield",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-            return;
+            try
+            {
+                using var existingEvent = EventWaitHandle.OpenExisting(ShowWindowEventName);
+                existingEvent.Set();
+                return;
+            }
+            catch
+            {
+                MessageBox.Show(
+                    "PrivacyShield is already running. Check the Windows system tray.",
+                    "PrivacyShield",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
         }
 
+        Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
         ApplicationConfiguration.Initialize();
+
+        using var showWindowEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowWindowEventName);
 
         try
         {
-            var applicationContext = new TrayApplicationContext();
-            applicationContext.ShowMainWindow();
+            using var applicationContext = new TrayApplicationContext(showWindowEvent);
             Application.Run(applicationContext);
         }
         catch (Exception exception)
         {
             MessageBox.Show(
-                $"PrivacyShield could not start. No new protection changes were requested.\n\n{exception.Message}",
+                $"PrivacyShield could not start.\n\n{exception.Message}",
                 "PrivacyShield",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);

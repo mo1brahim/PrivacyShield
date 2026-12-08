@@ -1,4 +1,4 @@
-name: Build and Release
+name: Build, Test, and Release
 
 on:
   push:
@@ -14,8 +14,8 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build standalone Windows executable
+  build-and-test:
+    name: Build, test, and publish Windows x64 executable
     runs-on: windows-latest
 
     steps:
@@ -27,7 +27,28 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
-      - name: Publish self-contained executable
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+
+      - name: Restore dependencies
+        run: |
+          dotnet restore .\PrivacyShield.csproj
+          dotnet restore .\tests\PrivacyShield.Tests\PrivacyShield.Tests.csproj
+
+      - name: Build solution projects
+        run: |
+          dotnet build .\PrivacyShield.csproj --configuration Release --no-restore
+          dotnet build .\tests\PrivacyShield.Tests\PrivacyShield.Tests.csproj --configuration Release --no-restore
+
+      - name: Run automated tests
+        run: dotnet test .\tests\PrivacyShield.Tests\PrivacyShield.Tests.csproj --configuration Release --no-build --verbosity normal
+
+      - name: Publish self-contained Windows x64 executable
         run: >-
           dotnet publish .\PrivacyShield.csproj
           --configuration Release
@@ -38,6 +59,15 @@ jobs:
           -p:DebugType=None
           -p:DebugSymbols=false
           --output .\publish\win-x64
+
+      - name: Verify published executable
+        shell: pwsh
+        run: |
+          $exe = ".\publish\win-x64\PrivacyShield.exe"
+          if (-not (Test-Path $exe)) {
+            throw "Expected published executable not found at $exe"
+          }
+          Get-Item $exe | Select-Object Name, Length
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
