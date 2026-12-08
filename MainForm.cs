@@ -205,8 +205,4 @@ internal sealed class MainForm : Form
         return panel;
     }
 
-    private void StartupCheckBoxChanged(object? sender, EventArgs e)
-    {
-        _startupCheckBox.CheckedChanged += (_, _) => _setStartupEnabled(_startupCheckBox.Checked);
-    }
-}
+}\n
