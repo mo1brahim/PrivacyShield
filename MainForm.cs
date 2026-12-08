@@ -130,6 +130,20 @@ internal sealed class MainForm : Form
         RefreshState();
     }
 
+    public void RefreshStartupState()
+    {
+        _startupCheckBox.Checked = _isStartupEnabled();
+    }
+
+    public void SetActionsEnabled(bool enabled)
+    {
+        _toggleAllButton.Enabled = enabled;
+        _microphoneButton.Enabled = enabled;
+        _cameraButton.Enabled = enabled;
+        _trackingButton.Enabled = enabled;
+        _startupCheckBox.Enabled = enabled;
+    }
+
     public void RefreshState()
     {
         _statusLabel.Text = _state.IsFullShield
