@@ -42,7 +42,15 @@ internal sealed class MainForm : Form
         _isStartupEnabled = isStartupEnabled;
         _setStartupEnabled = setStartupEnabled;
 
-        Text = "PrivacyShield";\n        FormClosing += (_, e) =>\n        {\n            if (e.CloseReason == CloseReason.UserClosing)\n            {\n                e.Cancel = true;\n                Hide();\n            }\n        };
+        Text = "PrivacyShield";
+        FormClosing += (_, e) =>
+        {
+            if (e.CloseReason == CloseReason.UserClosing)
+            {
+                e.Cancel = true;
+                Hide();
+            }
+        };
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(520, 470);
         Size = new Size(560, 520);
