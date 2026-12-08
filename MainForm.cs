@@ -107,19 +107,7 @@ internal sealed class MainForm : Form
             Margin = new Padding(0, 18, 0, 0)
         };
         _startupCheckBox.CheckedChanged += (_, _) =>
-        {
-            try
-            {
-                _setStartupEnabled(_startupCheckBox.Checked);
-            }
-            catch
-            {
-                _startupCheckBox.CheckedChanged -= StartupCheckBoxChanged;
-                _startupCheckBox.Checked = _isStartupEnabled();
-                _startupCheckBox.CheckedChanged += StartupCheckBoxChanged;
-                throw;
-            }
-        };
+            _setStartupEnabled(_startupCheckBox.Checked);
         layout.Controls.Add(_startupCheckBox, 0, 6);
 
         var note = new Label
