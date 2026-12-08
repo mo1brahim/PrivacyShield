@@ -15,14 +15,13 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private readonly NotifyIcon _trayIcon;
     private readonly ShieldState _state;
-    private bool _isBusy;
-
     private readonly ToolStripMenuItem _toggleAllItem;
     private readonly ToolStripMenuItem _micItem;
     private readonly ToolStripMenuItem _camItem;
     private readonly ToolStripMenuItem _trackingItem;
     private readonly ToolStripMenuItem _startupItem;
 
+    private bool _isBusy;
     private Icon? _currentIcon;
     private MainForm? _mainForm;
 
@@ -36,15 +35,15 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _toggleAllItem = new ToolStripMenuItem();
         _toggleAllItem.Click += async (_, _) => await ToggleAllAsync();
 
-        _micItem = new ToolStripMenuItem("Block Microphone") { CheckOnClick = false };
+        _micItem = new ToolStripMenuItem("Block Microphone");
         _micItem.Click += async (_, _) => await RunActionAsync(() =>
             PrivacyController.SetMicrophone(_state, !_state.MicBlocked));
 
-        _camItem = new ToolStripMenuItem("Disable Camera") { CheckOnClick = false };
+        _camItem = new ToolStripMenuItem("Disable Camera");
         _camItem.Click += async (_, _) => await RunActionAsync(() =>
             PrivacyController.SetCamera(_state, !_state.CameraBlocked));
 
-        _trackingItem = new ToolStripMenuItem("Block Tracking & Telemetry") { CheckOnClick = false };
+        _trackingItem = new ToolStripMenuItem("Block Tracking & Telemetry");
         _trackingItem.Click += async (_, _) => await RunActionAsync(() =>
             PrivacyController.SetTracking(_state, !_state.TrackingBlocked));
 
@@ -77,17 +76,55 @@ internal sealed class TrayApplicationContext : ApplicationContext
             ContextMenuStrip = menu,
             Visible = true
         };
-
-        _trayIcon.MouseClick += async (_, e) =>
+        _trayIcon.MouseClick += (_, e) =>
         {
             if (e.Button == MouseButtons.Left)
             {
                 ShowMainWindow();
             }
         };
+        _trayIcon.DoubleClick += (_, _) => ShowMainWindow();
 
         UpdateUi();
     }
+
+    private void ShowMainWindow()
+    {
+        _mainForm ??= new MainForm(
+            _state,
+            ToggleAllFromWindowAsync,
+            ToggleMicrophoneFromWindowAsync,
+            ToggleCameraFromWindowAsync,
+            ToggleTrackingFromWindowAsync,
+            IsStartupEnabled,
+            SetStartupEnabled);
+
+        if (!_mainForm.Visible)
+        {
+            _mainForm.Show();
+        }
+
+        if (_mainForm.WindowState == FormWindowState.Minimized)
+        {
+            _mainForm.WindowState = FormWindowState.Normal;
+        }
+
+        _mainForm.RefreshState();
+        _mainForm.RefreshStartupState();
+        _mainForm.Activate();
+    }
+
+    private Task<bool> ToggleAllFromWindowAsync() =>
+        RunActionAsync(() => PrivacyController.SetAll(_state, !_state.IsAnyActive));
+
+    private Task<bool> ToggleMicrophoneFromWindowAsync() =>
+        RunActionAsync(() => PrivacyController.SetMicrophone(_state, !_state.MicBlocked));
+
+    private Task<bool> ToggleCameraFromWindowAsync() =>
+        RunActionAsync(() => PrivacyController.SetCamera(_state, !_state.CameraBlocked));
+
+    private Task<bool> ToggleTrackingFromWindowAsync() =>
+        RunActionAsync(() => PrivacyController.SetTracking(_state, !_state.TrackingBlocked));
 
     private async Task ToggleAllAsync()
     {
@@ -133,6 +170,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
             _isBusy = false;
             SetControlsEnabled(true);
             UpdateUi();
+            _mainForm?.RefreshState();
         }
     }
 
@@ -143,6 +181,10 @@ internal sealed class TrayApplicationContext : ApplicationContext
         _camItem.Enabled = enabled;
         _trackingItem.Enabled = enabled;
         _startupItem.Enabled = enabled;
+        if (_mainForm != null)
+        {
+            _mainForm.SetActionsEnabled(enabled);
+        }
     }
 
     private void UpdateUi()
@@ -161,7 +203,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 ? "PrivacyShield: Partial protection"
                 : "PrivacyShield: Protection disabled";
 
-        var oldIcon = _currentIcon;
+        Icon? oldIcon = _currentIcon;
         _currentIcon = CreateShieldIcon(_state.IsAnyActive);
         _trayIcon.Icon = _currentIcon;
 
@@ -174,8 +216,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
     private static Icon CreateShieldIcon(bool isProtected)
     {
-        using var bmp = new Bitmap(32, 32);
-        using var graphics = Graphics.FromImage(bmp);
+        using var bitmap = new Bitmap(32, 32);
+        using var graphics = Graphics.FromImage(bitmap);
         graphics.SmoothingMode = SmoothingMode.AntiAlias;
         graphics.Clear(Color.Transparent);
 
@@ -186,24 +228,20 @@ internal sealed class TrayApplicationContext : ApplicationContext
             ? Color.FromArgb(254, 202, 202)
             : Color.FromArgb(209, 250, 229);
 
-        var shieldPoints = new[]
+        var points = new[]
         {
-            new PointF(16, 2),
-            new PointF(28, 7),
-            new PointF(26, 19),
-            new PointF(16, 30),
-            new PointF(6, 19),
-            new PointF(4, 7)
+            new PointF(16, 2), new PointF(28, 7), new PointF(26, 19),
+            new PointF(16, 30), new PointF(6, 19), new PointF(4, 7)
         };
 
         using (var brush = new SolidBrush(fillColor))
         {
-            graphics.FillPolygon(brush, shieldPoints);
+            graphics.FillPolygon(brush, points);
         }
 
         using (var pen = new Pen(borderColor, 2f))
         {
-            graphics.DrawPolygon(pen, shieldPoints);
+            graphics.DrawPolygon(pen, points);
         }
 
         using var symbolPen = new Pen(Color.White, 2.5f)
@@ -222,13 +260,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
         {
             graphics.DrawLines(symbolPen, new[]
             {
-                new PointF(10, 16),
-                new PointF(14, 20),
-                new PointF(22, 11)
+                new PointF(10, 16), new PointF(14, 20), new PointF(22, 11)
             });
         }
 
-        IntPtr iconHandle = bmp.GetHicon();
+        IntPtr iconHandle = bitmap.GetHicon();
         return Icon.FromHandle(iconHandle);
     }
 
@@ -238,24 +274,25 @@ internal sealed class TrayApplicationContext : ApplicationContext
         return key?.GetValue(AppName) != null;
     }
 
-    private void ToggleStartup()
+    private void SetStartupEnabled(bool enabled)
     {
         try
         {
             using var key = Registry.CurrentUser.OpenSubKey(StartupRunKey, writable: true)
                 ?? throw new InvalidOperationException("Could not open the Windows startup registry key.");
 
-            if (IsStartupEnabled())
+            if (enabled)
             {
-                key.DeleteValue(AppName, throwOnMissingValue: false);
-                _startupItem.Checked = false;
+                string executablePath = Application.ExecutablePath;
+                key.SetValue(AppName, $"\\"{executablePath}\\"");
             }
             else
             {
-                string executablePath = Application.ExecutablePath;
-                key.SetValue(AppName, $"\"{executablePath}\"");
-                _startupItem.Checked = true;
+                key.DeleteValue(AppName, throwOnMissingValue: false);
             }
+
+            _startupItem.Checked = enabled;
+            _mainForm?.RefreshStartupState();
         }
         catch (Exception exception)
         {
@@ -264,12 +301,16 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 "PrivacyShield",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Warning);
+            _startupItem.Checked = IsStartupEnabled();
+            _mainForm?.RefreshStartupState();
         }
     }
 
     private void ExitApplication()
     {
-        _mainForm?.Close();\n        _mainForm?.Dispose();\n        _trayIcon.Visible = false;
+        _mainForm?.Close();
+        _mainForm?.Dispose();
+        _trayIcon.Visible = false;
 
         if (_currentIcon != null)
         {
