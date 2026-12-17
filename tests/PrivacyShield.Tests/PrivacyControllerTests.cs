@@ -87,9 +87,9 @@ public sealed class PrivacyControllerTests : IDisposable
         var registry = new FakeRegistryService();
         string machineKey = FakeRegistryService.KeyOf(
             RegistryHiveKind.LocalMachine,
-            $@"{ConsentBase}\\microphone",
+            $@"{ConsentBase}\microphone",
             "Value");
-        registry.Seed(RegistryHiveKind.LocalMachine, $@"{ConsentBase}\\microphone", "Value", "Prompt", RegistryValueType.String);
+        registry.Seed(RegistryHiveKind.LocalMachine, $@"{ConsentBase}\microphone", "Value", "Prompt", RegistryValueType.String);
         registry.FailOnReadKeys.Add(machineKey);
 
         var controller = new PrivacyController(registry, new FakeProcessRunner(), new JsonStateStore(_statePath));
@@ -100,7 +100,7 @@ public sealed class PrivacyControllerTests : IDisposable
         Assert.False(result.Success);
         Assert.Contains(result.Errors, error => error.Contains("Could not back up original value"));
         Assert.False(state.MicBlocked);
-        Assert.True(registry.TryGetRaw(RegistryHiveKind.LocalMachine, $@"{ConsentBase}\\microphone", "Value", out object? value, out _));
+        Assert.True(registry.TryGetRaw(RegistryHiveKind.LocalMachine, $@"{ConsentBase}\microphone", "Value", out object? value, out _));
         Assert.Equal("Prompt", value);
     }
 
