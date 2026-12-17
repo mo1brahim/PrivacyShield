@@ -29,6 +29,20 @@ public sealed class ProcessRunnerTests
     }
 
     [Fact]
+    public void Run_PreservesUsbInstanceIdSpecialCharactersExactly()
+    {
+        const string usbId = @"USB\VID_0C45&PID_671D&MI_00\6&4b9a392&0&0000";
+        var runner = new ProcessRunner();
+
+        CommandResult result = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
+            ? runner.Run("cmd.exe", 5000, "/d", "/c", $"echo \"{usbId}\"")
+            : runner.Run("/bin/sh", 5000, "-c", "printf '%s' \"$1\"", "sh", usbId);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains(usbId, result.Output.Trim(), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Run_ExceedingTimeout_ThrowsTimeoutException()
     {
         var runner = new ProcessRunner();
@@ -45,3 +59,4 @@ public sealed class ProcessRunnerTests
         }
     }
 }
+

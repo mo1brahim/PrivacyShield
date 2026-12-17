@@ -26,6 +26,7 @@ internal sealed class MainForm : Form
     private readonly Func<Task<OperationResult?>> _toggleMicrophone;
     private readonly Func<Task<OperationResult?>> _toggleCamera;
     private readonly Func<Task<OperationResult?>> _toggleTracking;
+    private readonly Func<string, Task<OperationResult?>> _dismissPendingCamera;
     private readonly Func<SystemPrivacySnapshot> _readSnapshot;
     private readonly Func<bool> _isStartupEnabled;
     private readonly Action<bool> _setStartupEnabled;
@@ -59,6 +60,7 @@ internal sealed class MainForm : Form
     private readonly Label _overallBadgeLabel;
     private readonly Label _adminBadgeLabel;
     private readonly Label _bannerLabel;
+    private readonly Button _bannerLogButton;
     private readonly Button _bannerDismissButton;
     private readonly Label _footerStatusLabel;
 
@@ -96,6 +98,7 @@ internal sealed class MainForm : Form
     private readonly Label _camExplainLabel;
     private readonly Button _camActionButton;
     private readonly Button _camRefreshButton;
+    private readonly Button _camDismissButton;
     private readonly ListView _camDevicesList;
     private readonly ListView _camRegistryList;
 
@@ -109,6 +112,8 @@ internal sealed class MainForm : Form
 
     // Activity page
     private readonly ListView _activityListView;
+    private readonly TextBox _activityDetailBox;
+    private readonly Button _copyActivityButton;
     private readonly Button _clearActivityButton;
 
     // Settings page
@@ -134,6 +139,7 @@ internal sealed class MainForm : Form
         Func<Task<OperationResult?>> toggleMicrophone,
         Func<Task<OperationResult?>> toggleCamera,
         Func<Task<OperationResult?>> toggleTracking,
+        Func<string, Task<OperationResult?>> dismissPendingCamera,
         Func<SystemPrivacySnapshot> readSnapshot,
         Func<bool> isStartupEnabled,
         Action<bool> setStartupEnabled,
@@ -147,6 +153,7 @@ internal sealed class MainForm : Form
         _toggleMicrophone = toggleMicrophone;
         _toggleCamera = toggleCamera;
         _toggleTracking = toggleTracking;
+        _dismissPendingCamera = dismissPendingCamera;
         _readSnapshot = readSnapshot;
         _isStartupEnabled = isStartupEnabled;
         _setStartupEnabled = setStartupEnabled;
@@ -272,7 +279,7 @@ internal sealed class MainForm : Form
         _bannerPanel = new Panel
         {
             Dock = DockStyle.Top,
-            Height = 42,
+            Height = 58,
             Visible = false,
             Padding = new Padding(12, 6, 8, 6),
             Margin = new Padding(0, 0, 0, 10)
@@ -293,6 +300,17 @@ internal sealed class MainForm : Form
             _bannerPanel.Visible = false;
         };
 
+        _bannerLogButton = new Button
+        {
+            Text = "View Log",
+            Dock = DockStyle.Right,
+            Width = 86,
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand
+        };
+        _bannerLogButton.FlatAppearance.BorderSize = 0;
+        _bannerLogButton.Click += (_, _) => SwitchPage(NavPage.Activity);
+
         _bannerLabel = new Label
         {
             Dock = DockStyle.Fill,
@@ -301,6 +319,7 @@ internal sealed class MainForm : Form
         };
 
         _bannerPanel.Controls.Add(_bannerLabel);
+        _bannerPanel.Controls.Add(_bannerLogButton);
         _bannerPanel.Controls.Add(_bannerDismissButton);
 
         _contentHost = new Panel
@@ -333,13 +352,13 @@ internal sealed class MainForm : Form
         (_pages[NavPage.Microphone], _micCard, _micStatusTitle, _micStatusDetail, _micExplainLabel, _micActionButton, _micRegistryList) =
             BuildMicrophonePage();
 
-        (_pages[NavPage.Camera], _camCard, _camStatusTitle, _camStatusDetail, _camExplainLabel, _camActionButton, _camRefreshButton, _camDevicesList, _camRegistryList) =
+        (_pages[NavPage.Camera], _camCard, _camStatusTitle, _camStatusDetail, _camExplainLabel, _camActionButton, _camRefreshButton, _camDismissButton, _camDevicesList, _camRegistryList) =
             BuildCameraPage();
 
         (_pages[NavPage.Privacy], _privCard, _privStatusTitle, _privStatusDetail, _privExplainLabel, _privActionButton, _privSettingsList) =
             BuildPrivacyPage();
 
-        (_pages[NavPage.Activity], _activityListView, _clearActivityButton) =
+        (_pages[NavPage.Activity], _activityListView, _activityDetailBox, _copyActivityButton, _clearActivityButton) =
             BuildActivityPage();
 
         (_pages[NavPage.Settings], _settingsCard, _startupCheckBox, _minimizeToTrayCheckBox, _themeComboBox, _aboutLabel, _settingsExitButton) =
@@ -411,11 +430,18 @@ internal sealed class MainForm : Form
 
         if (!result.Success)
         {
-            ShowBanner($"{result.ActionName}: {string.Join(" ", result.Errors)}", ActivityLevel.Error);
+            string bannerText = string.IsNullOrWhiteSpace(result.NextStep)
+                ? $"{result.ActionName}: {result.Summary} {string.Join(" ", result.Errors)}"
+                : $"{result.ActionName}: {result.Summary} {result.NextStep}";
+            ShowBanner(bannerText, ActivityLevel.Error);
         }
         else if (result.Warnings.Count > 0)
         {
             ShowBanner($"{result.ActionName}: {result.Warnings[0]}", ActivityLevel.Warning);
+        }
+        else
+        {
+            ShowBanner($"{result.ActionName}: {result.Summary}", ActivityLevel.Success);
         }
 
         _footerStatusLabel.Text = $"{result.Timestamp:HH:mm:ss} — {result.ActionName}: {result.Summary}";
@@ -460,6 +486,14 @@ internal sealed class MainForm : Form
         _micActionButton.Enabled = enabled;
         _camActionButton.Enabled = enabled;
         _camRefreshButton.Enabled = enabled;
+        if (!enabled)
+        {
+            _camDismissButton.Enabled = false;
+        }
+        else
+        {
+            UpdateDismissButtonState();
+        }
         _privActionButton.Enabled = enabled;
         _startupCheckBox.Enabled = enabled;
         _minimizeToTrayCheckBox.Enabled = enabled;
@@ -481,14 +515,23 @@ internal sealed class MainForm : Form
             _dashHeroDesc.Text = "Microphone, camera, and selected Windows privacy settings are blocked.";
             _dashToggleAllButton.Text = "Turn Off & Restore Originals";
         }
+        else if (!_state.MicBlocked && !_state.TrackingBlocked && !_state.CameraAppAccessBlocked && _state.HasPendingCameraDevices)
+        {
+            _overallBadgeLabel.Text = "RESTORE INCOMPLETE";
+            _overallBadgeLabel.BackColor = palette.DangerBack;
+            _overallBadgeLabel.ForeColor = palette.DangerText;
+            _dashHeroTitle.Text = "Camera Device Restore Pending";
+            _dashHeroDesc.Text = $"Windows app permissions are restored, but {_state.DisabledCameraInstanceIds.Count} camera device(s) remain disabled or disconnected.";
+            _dashToggleAllButton.Text = "Retry Restore All";
+        }
         else if (_state.IsAnyActive)
         {
             _overallBadgeLabel.Text = "PARTIAL PROTECTION";
             _overallBadgeLabel.BackColor = palette.WarningBack;
             _overallBadgeLabel.ForeColor = palette.WarningText;
             _dashHeroTitle.Text = "Partial Protection Active";
-            _dashHeroDesc.Text = "Some privacy protections are enabled while others remain open.";
-            _dashToggleAllButton.Text = "Turn On All Protections";
+            _dashHeroDesc.Text = BuildPartialDescription();
+            _dashToggleAllButton.Text = "Turn Off & Restore All";
         }
         else
         {
@@ -509,8 +552,21 @@ internal sealed class MainForm : Form
         // Dashboard cards
         _dashMicState.Text = _state.MicBlocked ? "Blocked" : "Allowed";
         _dashMicButton.Text = _state.MicBlocked ? "Restore Microphone" : "Block Microphone";
-        _dashCamState.Text = _state.CameraBlocked ? "Disabled" : "Enabled";
-        _dashCamButton.Text = _state.CameraBlocked ? "Restore Camera" : "Disable Camera";
+
+        bool hasPendingCameraDevices = _state.HasPendingCameraDevices;
+        _dashCamState.Text = (_state.CameraAppAccessBlocked, hasPendingCameraDevices) switch
+        {
+            (true, true) => "Blocked",
+            (true, false) => "App Access Blocked",
+            (false, true) => "Device Pending Restore",
+            (false, false) => "Active"
+        };
+        _dashCamButton.Text = _state.CameraAppAccessBlocked
+            ? "Restore Camera"
+            : hasPendingCameraDevices
+                ? "Retry Restore Camera"
+                : "Disable Camera";
+
         _dashTrackState.Text = _state.TrackingBlocked ? "Blocked" : "Default / Restored";
         _dashTrackButton.Text = _state.TrackingBlocked ? "Restore Privacy" : "Block Tracking";
 
@@ -523,14 +579,25 @@ internal sealed class MainForm : Form
             : "Original microphone permissions are active (or restored).";
         _micActionButton.Text = _state.MicBlocked ? "Restore Microphone" : "Block Microphone";
 
-        // Camera page
-        _camStatusTitle.Text = _state.CameraBlocked
-            ? "Camera Access & Devices: Blocked"
-            : "Camera Access & Devices: Active";
-        _camStatusDetail.Text = _state.CameraBlocked
-            ? $"Webcam ConsentStore is Deny. Managed disabled devices: {_state.DisabledCameraInstanceIds.Count}."
-            : "Original camera permissions and devices are active (or restored).";
-        _camActionButton.Text = _state.CameraBlocked ? "Restore Camera" : "Disable Camera";
+        // Camera page (explicitly separates App Permissions from Physical Hardware Devices)
+        string appAccessLabel = _state.CameraAppAccessBlocked ? "Blocked (Deny)" : "Restored / Open";
+        string hardwareLabel = hasPendingCameraDevices
+            ? $"{_state.DisabledCameraInstanceIds.Count} Pending Restore"
+            : "No Managed Disabled Devices";
+
+        _camStatusTitle.Text = $"Camera App Permissions: {appAccessLabel}  |  Hardware: {hardwareLabel}";
+        _camStatusDetail.Text = (_state.CameraAppAccessBlocked, hasPendingCameraDevices) switch
+        {
+            (true, true) => $"Windows webcam app access is blocked (Deny), and {_state.DisabledCameraInstanceIds.Count} camera device(s) are tracked as disabled.",
+            (true, false) => "Windows webcam app access is blocked (Deny). No physical cameras are currently tracked as disabled by PrivacyShield.",
+            (false, true) => $"Windows webcam app access is restored, but {_state.DisabledCameraInstanceIds.Count} camera device(s) still need to be re-enabled. Click 'Retry Restore Camera' or inspect the device status below.",
+            (false, false) => "Windows webcam app permissions and PrivacyShield-managed camera devices are active / restored."
+        };
+        _camActionButton.Text = _state.CameraAppAccessBlocked
+            ? "Restore Camera"
+            : hasPendingCameraDevices
+                ? "Retry Restore Camera"
+                : "Disable Camera";
 
         // Privacy page
         _privStatusTitle.Text = _state.TrackingBlocked
@@ -557,8 +624,25 @@ internal sealed class MainForm : Form
         var privSettings = _lastSnapshot.Settings.Where(s => s.Category == "Windows Privacy").ToList();
 
         _dashMicVerified.Text = FormatVerifiedSummary("Verified Windows state", micSettings);
-        _dashCamVerified.Text = FormatVerifiedSummary("Verified Windows state", camSettings) +
-            $" • Devices: {_lastSnapshot.ConnectedCameras.Count}";
+
+        string hardwareSummary;
+        if (!string.IsNullOrWhiteSpace(_lastSnapshot.CameraEnumerationError))
+        {
+            hardwareSummary = "Hardware: Enumeration failed";
+        }
+        else
+        {
+            int disabledCount = _lastSnapshot.ConnectedCameras.Count(c =>
+                string.Equals(c.Status, "Disabled", StringComparison.OrdinalIgnoreCase));
+            int connectedCount = _lastSnapshot.ConnectedCameras.Count(c => !c.IsDisconnected);
+            hardwareSummary = _state.HasPendingCameraDevices
+                ? $"Hardware: {connectedCount} connected • {_state.DisabledCameraInstanceIds.Count} pending"
+                : disabledCount > 0
+                    ? $"Hardware: {connectedCount} connected ({disabledCount} disabled)"
+                    : $"Hardware: {connectedCount} connected";
+        }
+
+        _dashCamVerified.Text = FormatVerifiedSummary("App access", camSettings) + "\n" + hardwareSummary;
         _dashTrackVerified.Text = FormatVerifiedSummary("Verified Windows state", privSettings);
 
         FillRegistryListView(_micRegistryList, micSettings);
@@ -567,17 +651,24 @@ internal sealed class MainForm : Form
 
         _camDevicesList.BeginUpdate();
         _camDevicesList.Items.Clear();
+
+        var allListedDevices = new List<CameraDeviceInfo>(_lastSnapshot.ConnectedCameras);
+        if (_lastSnapshot.MissingManagedCameras != null)
+        {
+            allListedDevices.AddRange(_lastSnapshot.MissingManagedCameras);
+        }
+
         if (!string.IsNullOrWhiteSpace(_lastSnapshot.CameraEnumerationError))
         {
             var errItem = new ListViewItem("Enumeration failed");
             errItem.SubItems.Add(_lastSnapshot.CameraEnumerationError);
             errItem.SubItems.Add("Error");
-            errItem.SubItems.Add("-");
+            errItem.SubItems.Add("Check Activity Log / run as Administrator");
             _camDevicesList.Items.Add(errItem);
         }
-        else if (_lastSnapshot.ConnectedCameras.Count == 0)
+        else if (allListedDevices.Count == 0)
         {
-            var emptyItem = new ListViewItem("No connected cameras detected");
+            var emptyItem = new ListViewItem("No camera devices detected");
             emptyItem.SubItems.Add("-");
             emptyItem.SubItems.Add("-");
             emptyItem.SubItems.Add("-");
@@ -585,16 +676,17 @@ internal sealed class MainForm : Form
         }
         else
         {
-            foreach (CameraDeviceInfo cam in _lastSnapshot.ConnectedCameras)
+            foreach (CameraDeviceInfo cam in allListedDevices)
             {
-                var item = new ListViewItem(cam.FriendlyName);
+                var item = new ListViewItem(cam.FriendlyName) { Tag = cam };
                 item.SubItems.Add(cam.InstanceId);
                 item.SubItems.Add(cam.Status);
-                item.SubItems.Add(cam.IsManagedDisabled ? "Yes (Disabled by App)" : "No");
+                item.SubItems.Add(FormatCameraTrackingNote(cam));
                 _camDevicesList.Items.Add(item);
             }
         }
         _camDevicesList.EndUpdate();
+        UpdateDismissButtonState();
     }
 
     private static string FormatVerifiedSummary(string prefix, IReadOnlyList<SystemSettingStatus> items)
@@ -630,13 +722,23 @@ internal sealed class MainForm : Form
         _activityListView.Items.Clear();
         foreach (ActivityEntry entry in _activityLog)
         {
-            var item = new ListViewItem(entry.Timestamp.ToString("yyyy-MM-dd HH:mm:ss"));
+            var item = new ListViewItem(entry.Timestamp.ToString("yyyy-MM-dd HH:mm:ss")) { Tag = entry };
             item.SubItems.Add(entry.Level.ToString());
             item.SubItems.Add(entry.Action);
             item.SubItems.Add(entry.Details);
             _activityListView.Items.Add(item);
         }
         _activityListView.EndUpdate();
+
+        if (_activityListView.Items.Count > 0)
+        {
+            _activityListView.Items[0].Selected = true;
+            UpdateActivityDetailBox();
+        }
+        else
+        {
+            _activityDetailBox.Text = "Select an entry above to view full details, Windows output, and recommended next steps.";
+        }
     }
 
     private void AddNavButton(Panel parent, NavPage page, string label)
@@ -738,7 +840,9 @@ internal sealed class MainForm : Form
         StylePrimaryButton(_micActionButton, p);
         StylePrimaryButton(_camActionButton, p);
         StyleSecondaryButton(_camRefreshButton, p);
+        StyleSecondaryButton(_camDismissButton, p);
         StylePrimaryButton(_privActionButton, p);
+        StyleSecondaryButton(_copyActivityButton, p);
         StyleSecondaryButton(_clearActivityButton, p);
         StyleDangerButton(_settingsExitButton, p);
 
@@ -747,6 +851,9 @@ internal sealed class MainForm : Form
         StyleListView(_camRegistryList, p);
         StyleListView(_privSettingsList, p);
         StyleListView(_activityListView, p);
+
+        _activityDetailBox.BackColor = p.CardBack;
+        _activityDetailBox.ForeColor = p.BodyText;
 
         _themeComboBox.BackColor = p.CardBack;
         _themeComboBox.ForeColor = p.BodyText;
@@ -784,6 +891,8 @@ internal sealed class MainForm : Form
 
         _bannerDismissButton.BackColor = _bannerPanel.BackColor;
         _bannerDismissButton.ForeColor = _bannerLabel.ForeColor;
+        _bannerLogButton.BackColor = _bannerPanel.BackColor;
+        _bannerLogButton.ForeColor = _bannerLabel.ForeColor;
         _bannerLabel.Text = _bannerMessage;
         _bannerPanel.Visible = true;
     }
@@ -893,12 +1002,12 @@ internal sealed class MainForm : Form
         {
             Text = "Verified: ...",
             AutoSize = false,
-            Size = new Size(195, 36),
+            Size = new Size(205, 44),
             Location = new Point(14, 72)
         };
 
-        var btn = CreateButton(170, 34);
-        btn.Location = new Point(14, 124);
+        var btn = CreateButton(175, 34);
+        btn.Location = new Point(14, 126);
         btn.Click += async (_, _) => await onClick();
 
         card.Controls.Add(titleLbl);
@@ -944,36 +1053,43 @@ internal sealed class MainForm : Form
         return (page, card, title, detail, explain, btn, list);
     }
 
-    private (Panel Page, Panel Card, Label Title, Label Detail, Label Explain, Button ActionBtn, Button RefreshBtn, ListView DevicesList, ListView RegistryList) BuildCameraPage()
+    private (Panel Page, Panel Card, Label Title, Label Detail, Label Explain, Button ActionBtn, Button RefreshBtn, Button DismissBtn, ListView DevicesList, ListView RegistryList) BuildCameraPage()
     {
         var page = new Panel();
         var card = CreateCardPanel();
         card.Dock = DockStyle.Top;
-        card.Height = 165;
+        card.Height = 180;
 
-        var title = new Label { Font = _fontCardTitle, AutoSize = true, Location = new Point(18, 16) };
-        var detail = new Label { AutoSize = true, Location = new Point(18, 44) };
+        var title = new Label { Font = _fontCardTitle, AutoSize = true, Location = new Point(18, 14) };
+        var detail = new Label { Size = new Size(650, 36), Location = new Point(18, 42) };
         var explain = new Label
         {
-            Text = "Blocks Windows camera app access (HKLM & HKCU) and disables connected Camera-class devices via pnputil.exe. Each disabled device ID is tracked incrementally so multi-camera setups restore cleanly.",
-            Size = new Size(640, 42),
-            Location = new Point(18, 70)
+            Text = "Separately manages Windows camera app access (HKLM & HKCU) and Camera-class hardware devices via pnputil.exe. If a device fails to re-enable (e.g., error 50 or unplugged), its ID and restore details are preserved so you can retry.",
+            Size = new Size(650, 38),
+            Location = new Point(18, 80)
         };
 
-        var btn = CreateButton(180, 36);
-        btn.Location = new Point(18, 114);
+        var btn = CreateButton(190, 36);
+        btn.Location = new Point(18, 126);
         btn.Click += async (_, _) => await RunOperationAsync(_toggleCamera);
 
-        var refreshBtn = CreateButton(160, 36);
+        var refreshBtn = CreateButton(145, 36);
         refreshBtn.Text = "Refresh Devices";
-        refreshBtn.Location = new Point(210, 114);
+        refreshBtn.Location = new Point(218, 126);
         refreshBtn.Click += (_, _) => RefreshAll();
+
+        var dismissBtn = CreateButton(170, 36);
+        dismissBtn.Text = "Dismiss Unavailable";
+        dismissBtn.Location = new Point(373, 126);
+        dismissBtn.Enabled = false;
+        dismissBtn.Click += async (_, _) => await DismissUnavailableCamerasAsync();
 
         card.Controls.Add(title);
         card.Controls.Add(detail);
         card.Controls.Add(explain);
         card.Controls.Add(btn);
         card.Controls.Add(refreshBtn);
+        card.Controls.Add(dismissBtn);
 
         var split = new TableLayoutPanel
         {
@@ -993,10 +1109,10 @@ internal sealed class MainForm : Form
             GridLines = true,
             BorderStyle = BorderStyle.FixedSingle
         };
-        devicesList.Columns.Add("Connected Camera Device", 210);
-        devicesList.Columns.Add("Instance ID", 250);
-        devicesList.Columns.Add("Windows Status", 100);
-        devicesList.Columns.Add("Managed by App", 130);
+        devicesList.Columns.Add("Camera Device", 185);
+        devicesList.Columns.Add("Instance ID", 225);
+        devicesList.Columns.Add("Windows Status", 95);
+        devicesList.Columns.Add("PrivacyShield Status", 200);
 
         var regList = CreateRegistryListView();
         regList.Dock = DockStyle.Fill;
@@ -1006,7 +1122,7 @@ internal sealed class MainForm : Form
 
         page.Controls.Add(split);
         page.Controls.Add(card);
-        return (page, card, title, detail, explain, btn, refreshBtn, devicesList, regList);
+        return (page, card, title, detail, explain, btn, refreshBtn, dismissBtn, devicesList, regList);
     }
 
     private (Panel Page, Panel Card, Label Title, Label Detail, Label Explain, Button ActionBtn, ListView SettingsList) BuildPrivacyPage()
@@ -1044,19 +1160,32 @@ internal sealed class MainForm : Form
         return (page, card, title, detail, explain, btn, list);
     }
 
-    private (Panel Page, ListView ActivityList, Button ClearBtn) BuildActivityPage()
+    private (Panel Page, ListView ActivityList, TextBox DetailBox, Button CopyBtn, Button ClearBtn) BuildActivityPage()
     {
         var page = new Panel();
 
         var topBar = new Panel { Dock = DockStyle.Top, Height = 44 };
+        var copyBtn = CreateButton(140, 32);
+        copyBtn.Text = "Copy Details";
+        copyBtn.Location = new Point(0, 4);
+        copyBtn.Click += (_, _) =>
+        {
+            if (!string.IsNullOrWhiteSpace(_activityDetailBox.Text))
+            {
+                Clipboard.SetText(_activityDetailBox.Text);
+                _footerStatusLabel.Text = "Copied selected activity details to clipboard.";
+            }
+        };
+
         var clearBtn = CreateButton(130, 32);
         clearBtn.Text = "Clear Log";
-        clearBtn.Location = new Point(0, 4);
+        clearBtn.Location = new Point(150, 4);
         clearBtn.Click += (_, _) =>
         {
             _activityLog.Clear();
             RefreshActivityList();
         };
+        topBar.Controls.Add(copyBtn);
         topBar.Controls.Add(clearBtn);
 
         var list = new ListView
@@ -1069,12 +1198,29 @@ internal sealed class MainForm : Form
         };
         list.Columns.Add("Timestamp", 145);
         list.Columns.Add("Level", 80);
-        list.Columns.Add("Operation", 180);
-        list.Columns.Add("Details", 290);
+        list.Columns.Add("Operation", 175);
+        list.Columns.Add("Details", 300);
+        list.SelectedIndexChanged += (_, _) => UpdateActivityDetailBox();
+
+        var detailBox = new TextBox
+        {
+            Dock = DockStyle.Bottom,
+            Height = 96,
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = _fontRegular,
+            Text = "Select an entry above to view full details, Windows output, and recommended next steps."
+        };
+
+        var detailSpacer = new Panel { Dock = DockStyle.Bottom, Height = 8 };
 
         page.Controls.Add(list);
+        page.Controls.Add(detailSpacer);
+        page.Controls.Add(detailBox);
         page.Controls.Add(topBar);
-        return (page, list, clearBtn);
+        return (page, list, detailBox, copyBtn, clearBtn);
     }
 
     private (Panel Page, Panel Card, CheckBox StartupChk, CheckBox MinimizeChk, ComboBox ThemeBox, Label AboutLbl, Button ExitBtn) BuildSettingsPage()
@@ -1137,7 +1283,7 @@ internal sealed class MainForm : Form
             }
         };
 
-        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.3";
+        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.4";
         var aboutLbl = new Label
         {
             Text = $"PrivacyShield v{version}\nState file: {_stateFilePath}\nLicense: MIT (https://github.com/mo1brahim/PrivacyShield)",
@@ -1193,6 +1339,136 @@ internal sealed class MainForm : Form
         }
     }
 
+    private string BuildPartialDescription()
+    {
+        var active = new List<string>();
+        if (_state.MicBlocked)
+        {
+            active.Add("Microphone");
+        }
+
+        if (_state.CameraAppAccessBlocked)
+        {
+            active.Add("Camera App Access");
+        }
+
+        if (_state.HasPendingCameraDevices)
+        {
+            active.Add($"Camera Hardware ({_state.DisabledCameraInstanceIds.Count} device(s))");
+        }
+
+        if (_state.TrackingBlocked)
+        {
+            active.Add("Windows Privacy");
+        }
+
+        return active.Count > 0
+            ? $"Active or pending: {string.Join(", ", active)}. Open a category or restore all."
+            : "Some privacy protections are enabled while others remain open.";
+    }
+
+    private static string FormatCameraTrackingNote(CameraDeviceInfo cam)
+    {
+        if (cam.IsMissingFromSystem)
+        {
+            return "Missing from Windows (Retry to clear or Dismiss)";
+        }
+
+        if (cam.IsManagedDisabled)
+        {
+            if (cam.IsDisconnected)
+            {
+                return "Pending restore — Disconnected (Reconnect & retry)";
+            }
+
+            if (cam.LastRestoreExitCode.HasValue)
+            {
+                return $"Pending restore — Failed (Exit {cam.LastRestoreExitCode.Value})";
+            }
+
+            return "Disabled by PrivacyShield";
+        }
+
+        return string.Equals(cam.Status, "Disabled", StringComparison.OrdinalIgnoreCase)
+            ? "Disabled externally in Windows"
+            : "Not restricted by PrivacyShield";
+    }
+
+    private List<CameraDeviceInfo> GetUnavailablePendingCameras()
+    {
+        var unavailable = new List<CameraDeviceInfo>();
+        if (_lastSnapshot == null)
+        {
+            return unavailable;
+        }
+
+        foreach (CameraDeviceInfo cam in _lastSnapshot.ConnectedCameras)
+        {
+            if (cam.IsManagedDisabled && cam.IsDisconnected)
+            {
+                unavailable.Add(cam);
+            }
+        }
+
+        if (_lastSnapshot.MissingManagedCameras != null)
+        {
+            unavailable.AddRange(_lastSnapshot.MissingManagedCameras);
+        }
+
+        return unavailable;
+    }
+
+    private void UpdateDismissButtonState()
+    {
+        _camDismissButton.Enabled = GetUnavailablePendingCameras().Count > 0;
+    }
+
+    private async Task DismissUnavailableCamerasAsync()
+    {
+        List<CameraDeviceInfo> targets = GetUnavailablePendingCameras();
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        string names = string.Join("\n", targets.Select(t => $"• {t.FriendlyName} ({t.InstanceId}) [{t.Status}]"));
+        DialogResult confirm = MessageBox.Show(
+            this,
+            $"Remove the following disconnected or missing camera device(s) from PrivacyShield's pending restore list?\n\n{names}\n\nNote: This does not enable hardware in Windows; if reconnected later, enable it via Device Manager if needed.",
+            "Dismiss Unavailable Camera Devices",
+            MessageBoxButtons.YesNo,
+            MessageBoxIcon.Question);
+
+        if (confirm != DialogResult.Yes)
+        {
+            return;
+        }
+
+        foreach (CameraDeviceInfo target in targets)
+        {
+            OperationResult? result = await _dismissPendingCamera(target.InstanceId);
+            if (result != null)
+            {
+                RecordOperation(result);
+            }
+        }
+
+        RefreshAll();
+    }
+
+    private void UpdateActivityDetailBox()
+    {
+        if (_activityListView.SelectedItems.Count == 0)
+        {
+            return;
+        }
+
+        if (_activityListView.SelectedItems[0].Tag is ActivityEntry entry)
+        {
+            _activityDetailBox.Text = $"[{entry.Timestamp:yyyy-MM-dd HH:mm:ss}] [{entry.Level}] {entry.Action}{Environment.NewLine}{entry.Details}";
+        }
+    }
+
     private static string BuildOperationDetails(OperationResult result)
     {
         var parts = new List<string> { result.Summary };
@@ -1206,7 +1482,12 @@ internal sealed class MainForm : Form
             parts.Add("Errors: " + string.Join(" | ", result.Errors));
         }
 
-        return string.Join(" ", parts);
+        if (!string.IsNullOrWhiteSpace(result.NextStep))
+        {
+            parts.Add("Next step: " + result.NextStep);
+        }
+
+        return string.Join(" | ", parts);
     }
 
     private Label CreateBadgeLabel() => new()
@@ -1291,3 +1572,4 @@ internal sealed class MainForm : Form
         base.Dispose(disposing);
     }
 }
+

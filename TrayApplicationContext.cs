@@ -58,7 +58,7 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _camItem = new ToolStripMenuItem("Disable Camera");
         _camItem.Click += async (_, _) => await RunTrayActionAsync(() =>
-            _controller.SetCameraAsync(_state, !_state.CameraBlocked));
+            _controller.SetCameraAsync(_state, !_state.HasPendingCameraDevices && !_state.CameraAppAccessBlocked));
 
         _trackingItem = new ToolStripMenuItem("Block Tracking & Telemetry");
         _trackingItem.Click += async (_, _) => await RunTrayActionAsync(() =>
@@ -121,8 +121,9 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 _stateFilePath,
                 () => ExecuteControllerActionAsync(() => _controller.SetAllAsync(_state, !_state.IsAnyActive)),
                 () => ExecuteControllerActionAsync(() => _controller.SetMicrophoneAsync(_state, !_state.MicBlocked)),
-                () => ExecuteControllerActionAsync(() => _controller.SetCameraAsync(_state, !_state.CameraBlocked)),
+                () => ExecuteControllerActionAsync(() => _controller.SetCameraAsync(_state, !_state.HasPendingCameraDevices && !_state.CameraAppAccessBlocked)),
                 () => ExecuteControllerActionAsync(() => _controller.SetTrackingAsync(_state, !_state.TrackingBlocked)),
+                id => ExecuteControllerActionAsync(() => _controller.DismissPendingCameraDeviceAsync(_state, id)),
                 () => _controller.ReadSystemSnapshot(_state),
                 IsStartupEnabledSafe,
                 SetStartupEnabled,
@@ -220,8 +221,19 @@ internal sealed class TrayApplicationContext : ApplicationContext
             OperationResult result = await action();
             if (!result.Success)
             {
+                var parts = new System.Collections.Generic.List<string> { result.Summary };
+                if (result.Errors.Count > 0)
+                {
+                    parts.Add(string.Join("\n", result.Errors));
+                }
+
+                if (!string.IsNullOrWhiteSpace(result.NextStep))
+                {
+                    parts.Add($"Next step: {result.NextStep}");
+                }
+
                 ShowOwnedMessage(
-                    $"{result.Summary}\n\n{string.Join("\n", result.Errors)}",
+                    string.Join("\n\n", parts),
                     "PrivacyShield",
                     MessageBoxIcon.Warning);
             }
@@ -264,7 +276,12 @@ internal sealed class TrayApplicationContext : ApplicationContext
     private void UpdateTrayUi()
     {
         _micItem.Checked = _state.MicBlocked;
-        _camItem.Checked = _state.CameraBlocked;
+        _camItem.Checked = _state.CameraAppAccessBlocked || _state.HasPendingCameraDevices;
+        _camItem.Text = _state.CameraAppAccessBlocked
+            ? "Restore Camera"
+            : _state.HasPendingCameraDevices
+                ? "Retry Restore Camera"
+                : "Disable Camera";
         _trackingItem.Checked = _state.TrackingBlocked;
 
         _toggleAllItem.Text = _state.IsAnyActive
@@ -273,9 +290,11 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _trayIcon.Text = _state.IsFullShield
             ? "PrivacyShield: Protection enabled"
-            : _state.IsAnyActive
-                ? "PrivacyShield: Partial protection"
-                : "PrivacyShield: Protection disabled";
+            : (!_state.CameraAppAccessBlocked && _state.HasPendingCameraDevices && !_state.MicBlocked && !_state.TrackingBlocked)
+                ? "PrivacyShield: Camera restore pending"
+                : _state.IsAnyActive
+                    ? "PrivacyShield: Partial protection"
+                    : "PrivacyShield: Protection disabled";
 
         Icon? oldIcon = _currentIcon;
         _currentIcon = CreateShieldIcon(_state.IsAnyActive);
@@ -441,3 +460,4 @@ internal sealed class TrayApplicationContext : ApplicationContext
         Application.Exit();
     }
 }
+

@@ -179,10 +179,6 @@ public sealed class PrivacyController : IDisposable
             var camResult = SetCameraInternal(state, block);
             warnings.AddRange(camResult.Warnings);
             errors.AddRange(camResult.Errors);
-            if (camResult.Errors.Count == 0)
-            {
-                state.CameraBlocked = block;
-            }
 
             var trackResult = ApplyRegistryGroup(state, TrackingSettings, block);
             warnings.AddRange(trackResult.Warnings);
@@ -192,16 +188,38 @@ public sealed class PrivacyController : IDisposable
                 state.TrackingBlocked = block;
             }
 
-            _stateStore.Save(state);
+            SyncLegacyCameraFlag(state);
+            try
+            {
+                _stateStore.Save(state);
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"Could not save PrivacyShield state after the operation: {ex.Message}");
+            }
 
             bool success = errors.Count == 0;
-            string summary = success
-                ? (block
-                    ? "All managed privacy protections were applied."
-                    : "Managed privacy settings were restored.")
-                : "Some protections could not be updated. Check the error details.";
+            string summary;
+            string? nextStep = null;
 
-            return new OperationResult(success, action, summary, warnings, errors, DateTimeOffset.Now);
+            if (success)
+            {
+                summary = block
+                    ? "All managed privacy protections were applied."
+                    : "All managed privacy settings and camera devices were restored.";
+            }
+            else if (!block && state.HasPendingCameraDevices)
+            {
+                summary = $"Partial restore: {state.DisabledCameraInstanceIds.Count} camera device(s) could not be re-enabled.";
+                nextStep = "Open the Camera tab to inspect the device error, then click 'Retry Restore Camera' or enable the device in Windows Device Manager.";
+            }
+            else
+            {
+                summary = "Some protections could not be updated. Check the error details.";
+                nextStep = "Review the errors in Activity Log, confirm PrivacyShield is running as Administrator, and retry.";
+            }
+
+            return new OperationResult(success, action, summary, warnings, errors, DateTimeOffset.Now, nextStep);
         }
         finally
         {
@@ -221,14 +239,24 @@ public sealed class PrivacyController : IDisposable
                 state.MicBlocked = block;
             }
 
-            _stateStore.Save(state);
+            try
+            {
+                _stateStore.Save(state);
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add($"Could not save PrivacyShield state after the operation: {ex.Message}");
+            }
 
             bool success = result.Errors.Count == 0;
             string summary = success
                 ? (block ? "Microphone app access blocked." : "Microphone app access restored.")
                 : "Microphone update encountered errors.";
+            string? nextStep = success
+                ? null
+                : "Confirm PrivacyShield is running as Administrator and retry.";
 
-            return new OperationResult(success, action, summary, result.Warnings, result.Errors, DateTimeOffset.Now);
+            return new OperationResult(success, action, summary, result.Warnings, result.Errors, DateTimeOffset.Now, nextStep);
         }
         finally
         {
@@ -241,21 +269,57 @@ public sealed class PrivacyController : IDisposable
         await _gate.WaitAsync().ConfigureAwait(false);
         try
         {
-            string action = block ? "Disable Camera" : "Restore Camera";
+            string action = block
+                ? "Disable Camera"
+                : (!state.CameraAppAccessBlocked && state.HasPendingCameraDevices
+                    ? "Retry Restore Camera"
+                    : "Restore Camera");
+
             var result = SetCameraInternal(state, block);
-            if (result.Errors.Count == 0)
+            SyncLegacyCameraFlag(state);
+            try
             {
-                state.CameraBlocked = block;
+                _stateStore.Save(state);
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add($"Could not save PrivacyShield state after the operation: {ex.Message}");
             }
 
-            _stateStore.Save(state);
-
             bool success = result.Errors.Count == 0;
-            string summary = success
-                ? (block ? "Camera access blocked and connected devices disabled." : "Camera access and managed devices restored.")
-                : "Camera update encountered errors.";
+            string summary;
+            string? nextStep = null;
 
-            return new OperationResult(success, action, summary, result.Warnings, result.Errors, DateTimeOffset.Now);
+            if (success)
+            {
+                if (block)
+                {
+                    summary = state.DisabledCameraInstanceIds.Count > 0
+                        ? $"Camera app access blocked and {state.DisabledCameraInstanceIds.Count} camera device(s) disabled."
+                        : "Camera app access blocked (no connected physical camera devices were disabled).";
+                }
+                else
+                {
+                    summary = "Camera app access and all managed camera devices were restored.";
+                }
+            }
+            else if (!block && !state.CameraAppAccessBlocked && state.HasPendingCameraDevices)
+            {
+                summary = $"Camera app access is restored, but {state.DisabledCameraInstanceIds.Count} camera device(s) remain disabled or pending restore.";
+                nextStep = "Click 'Retry Restore Camera' after reconnecting or resolving the driver issue, or enable the camera manually in Windows Device Manager -> Cameras and click 'Refresh Devices'.";
+            }
+            else if (block && state.CameraAppAccessBlocked)
+            {
+                summary = $"Camera app access was blocked, but disabling hardware devices encountered {result.Errors.Count} error(s).";
+                nextStep = "Review the device error in Activity Log. You can retry disabling or restore camera state.";
+            }
+            else
+            {
+                summary = "Camera update encountered errors.";
+                nextStep = "Ensure PrivacyShield is running as Administrator, inspect the Camera tab, and retry.";
+            }
+
+            return new OperationResult(success, action, summary, result.Warnings, result.Errors, DateTimeOffset.Now, nextStep);
         }
         finally
         {
@@ -275,14 +339,56 @@ public sealed class PrivacyController : IDisposable
                 state.TrackingBlocked = block;
             }
 
-            _stateStore.Save(state);
+            try
+            {
+                _stateStore.Save(state);
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add($"Could not save PrivacyShield state after the operation: {ex.Message}");
+            }
 
             bool success = result.Errors.Count == 0;
             string summary = success
                 ? (block ? "Tracking and telemetry settings blocked." : "Windows privacy settings restored.")
                 : "Windows privacy update encountered errors.";
+            string? nextStep = success
+                ? null
+                : "Confirm PrivacyShield is running as Administrator and retry.";
 
-            return new OperationResult(success, action, summary, result.Warnings, result.Errors, DateTimeOffset.Now);
+            return new OperationResult(success, action, summary, result.Warnings, result.Errors, DateTimeOffset.Now, nextStep);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<OperationResult> DismissPendingCameraDeviceAsync(ShieldState state, string instanceId)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            string trimmed = instanceId?.Trim() ?? string.Empty;
+            ManagedCameraDeviceRecord? removed = state.DisabledCameraDevices
+                .FirstOrDefault(d => string.Equals(d.InstanceId, trimmed, StringComparison.OrdinalIgnoreCase));
+
+            string displayName = !string.IsNullOrWhiteSpace(removed?.FriendlyName)
+                ? removed!.FriendlyName
+                : trimmed;
+
+            state.DisabledCameraInstanceIds.RemoveAll(id => string.Equals(id, trimmed, StringComparison.OrdinalIgnoreCase));
+            state.DisabledCameraDevices.RemoveAll(d => string.Equals(d.InstanceId, trimmed, StringComparison.OrdinalIgnoreCase));
+            SyncLegacyCameraFlag(state);
+            _stateStore.Save(state);
+
+            return new OperationResult(
+                true,
+                "Dismiss Pending Camera",
+                $"Removed '{displayName}' ({trimmed}) from pending camera restore tracking.",
+                new[] { $"Note: PrivacyShield did not enable '{displayName}' ({trimmed}) in Windows; if you reconnect it later, enable it via Device Manager if needed." },
+                Array.Empty<string>(),
+                DateTimeOffset.Now);
         }
         finally
         {
@@ -338,31 +444,97 @@ public sealed class PrivacyController : IDisposable
         }
 
         IReadOnlyList<CameraDeviceInfo> cameras = Array.Empty<CameraDeviceInfo>();
+        IReadOnlyList<CameraDeviceInfo> missingManaged = Array.Empty<CameraDeviceInfo>();
         string? cameraError = null;
         try
         {
-            cameras = EnumerateConnectedCameras(state.DisabledCameraInstanceIds);
+            List<CameraDeviceInfo> enumerated = EnumerateCameras(
+                includeDisconnected: true,
+                state.DisabledCameraInstanceIds,
+                state.DisabledCameraDevices);
+            cameras = enumerated;
+
+            var seenIds = new HashSet<string>(
+                enumerated.Select(c => c.InstanceId),
+                StringComparer.OrdinalIgnoreCase);
+
+            var missing = new List<CameraDeviceInfo>();
+            foreach (ManagedCameraDeviceRecord record in state.DisabledCameraDevices)
+            {
+                if (!seenIds.Contains(record.InstanceId))
+                {
+                    missing.Add(new CameraDeviceInfo(
+                        record.InstanceId,
+                        string.IsNullOrWhiteSpace(record.FriendlyName) ? record.InstanceId : record.FriendlyName,
+                        record.LastKnownStatus ?? "Not Found",
+                        IsManagedDisabled: true,
+                        IsDisconnected: string.Equals(record.LastKnownStatus, "Disconnected", StringComparison.OrdinalIgnoreCase),
+                        IsMissingFromSystem: true,
+                        LastRestoreExitCode: record.LastRestoreExitCode,
+                        LastRestoreError: record.LastRestoreError));
+                }
+            }
+
+            missingManaged = missing;
         }
         catch (Exception ex)
         {
             cameraError = ex.Message;
         }
 
-        return new SystemPrivacySnapshot(isAdmin, settings, cameras, cameraError);
+        return new SystemPrivacySnapshot(isAdmin, settings, cameras, cameraError, missingManaged);
+    }
+
+    public static bool HasCategoryBackups(ShieldState state, string category)
+    {
+        IEnumerable<ManagedRegistrySetting> target = category switch
+        {
+            "Microphone" => MicrophoneSettings,
+            "Camera" => CameraSettings,
+            "Windows Privacy" => TrackingSettings,
+            _ => Array.Empty<ManagedRegistrySetting>()
+        };
+
+        return target.Any(s => state.OriginalRegistryValues.ContainsKey(s.BackupKey));
     }
 
     private (List<string> Warnings, List<string> Errors) SetCameraInternal(ShieldState state, bool block)
     {
-        var regResult = ApplyRegistryGroup(state, CameraSettings, block);
-        var warnings = new List<string>(regResult.Warnings);
-        var errors = new List<string>(regResult.Errors);
+        var warnings = new List<string>();
+        var errors = new List<string>();
+
+        bool shouldApplyCameraRegistry = block
+            || state.CameraAppAccessBlocked
+            || HasCategoryBackups(state, "Camera");
+
+        if (shouldApplyCameraRegistry)
+        {
+            var regResult = ApplyRegistryGroup(state, CameraSettings, block);
+            warnings.AddRange(regResult.Warnings);
+            errors.AddRange(regResult.Errors);
+            if (block && regResult.Errors.Any(error =>
+                error.StartsWith("Could not persist original Windows values before applying changes", StringComparison.Ordinal)))
+            {
+                return (warnings, errors);
+            }
+
+            if (regResult.Errors.Count == 0)
+            {
+                state.CameraAppAccessBlocked = block;
+                SyncLegacyCameraFlag(state);
+                _stateStore.Save(state);
+            }
+        }
 
         if (block)
         {
             List<CameraDeviceInfo> cameras;
             try
             {
-                cameras = EnumerateConnectedCameras(state.DisabledCameraInstanceIds);
+                cameras = EnumerateCameras(
+                    includeDisconnected: false,
+                    state.DisabledCameraInstanceIds,
+                    state.DisabledCameraDevices);
             }
             catch (Exception ex)
             {
@@ -372,7 +544,7 @@ public sealed class PrivacyController : IDisposable
 
             if (cameras.Count == 0)
             {
-                warnings.Add("No connected camera devices were detected by Windows; registry camera access was still blocked.");
+                warnings.Add("No connected camera devices were detected by Windows; camera app access was still blocked.");
                 return (warnings, errors);
             }
 
@@ -380,6 +552,13 @@ public sealed class PrivacyController : IDisposable
             {
                 if (state.DisabledCameraInstanceIds.Contains(camera.InstanceId, StringComparer.OrdinalIgnoreCase))
                 {
+                    UpsertManagedCameraRecord(state, camera.InstanceId, camera.FriendlyName, camera.Status, null, null);
+                    continue;
+                }
+
+                if (string.Equals(camera.Status, "Disabled", StringComparison.OrdinalIgnoreCase))
+                {
+                    warnings.Add($"Skipped disabling '{camera.FriendlyName}' ({camera.InstanceId}) because it was already disabled in Windows outside PrivacyShield.");
                     continue;
                 }
 
@@ -393,12 +572,24 @@ public sealed class PrivacyController : IDisposable
 
                     if (result.ExitCode != 0)
                     {
-                        string detail = string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error;
-                        errors.Add($"Could not disable camera '{camera.FriendlyName}' ({camera.InstanceId}). Exit code: {result.ExitCode}. {detail}".Trim());
+                        errors.Add(BuildPnputilFailureMessage(
+                            "disable",
+                            camera.FriendlyName,
+                            camera.InstanceId,
+                            result));
                         continue;
                     }
 
                     state.DisabledCameraInstanceIds.Add(camera.InstanceId);
+                    UpsertManagedCameraRecord(
+                        state,
+                        camera.InstanceId,
+                        camera.FriendlyName,
+                        "Disabled",
+                        lastRestoreExitCode: null,
+                        lastRestoreError: null,
+                        setDisabledTimestamp: true);
+                    SyncLegacyCameraFlag(state);
                     _stateStore.Save(state);
                 }
                 catch (Exception ex)
@@ -410,8 +601,52 @@ public sealed class PrivacyController : IDisposable
         else
         {
             var remainingIds = new List<string>();
+            var remainingRecords = new List<ManagedCameraDeviceRecord>();
+
+            // Build lookup from saved metadata + best-effort class enumeration
+            var knownById = BuildKnownCameraLookup(state);
+
             foreach (string id in state.DisabledCameraInstanceIds)
             {
+                string friendlyName = GetBestFriendlyName(id, state, knownById);
+
+                // Inspect live device state before running /enable-device
+                DeviceQueryOutcome query = QuerySingleDevice(id);
+                if (query.QuerySucceeded)
+                {
+                    if (query.Device == null)
+                    {
+                        warnings.Add($"Camera '{friendlyName}' ({id}) is no longer present in Windows Device Manager (uninstalled or removed) and was cleared from pending restore.");
+                        continue;
+                    }
+
+                    friendlyName = string.IsNullOrWhiteSpace(query.Device.FriendlyName) ||
+                                   string.Equals(query.Device.FriendlyName, id, StringComparison.OrdinalIgnoreCase)
+                        ? friendlyName
+                        : query.Device.FriendlyName;
+
+                    if (string.Equals(query.Device.Status, "Started", StringComparison.OrdinalIgnoreCase))
+                    {
+                        warnings.Add($"Camera '{friendlyName}' ({id}) was already enabled (Started) in Windows; cleared from pending restore list.");
+                        continue;
+                    }
+
+                    if (query.Device.IsDisconnected)
+                    {
+                        string disconnectedMsg = $"Could not re-enable camera '{friendlyName}' ({id}): device is currently Disconnected (unplugged). Reconnect the camera and click 'Retry Restore Camera', or dismiss it from the Camera tab if permanently removed.";
+                        errors.Add(disconnectedMsg);
+                        remainingIds.Add(id);
+                        remainingRecords.Add(CreateOrUpdateRecord(
+                            state,
+                            id,
+                            friendlyName,
+                            query.Device.Status,
+                            lastRestoreExitCode: null,
+                            lastRestoreError: disconnectedMsg));
+                        continue;
+                    }
+                }
+
                 try
                 {
                     CommandResult result = _processRunner.Run(
@@ -422,19 +657,54 @@ public sealed class PrivacyController : IDisposable
 
                     if (result.ExitCode != 0)
                     {
-                        string detail = string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error;
-                        errors.Add($"Could not re-enable camera '{id}'. Exit code: {result.ExitCode}. {detail}".Trim());
+                        string errMsg = BuildPnputilFailureMessage("re-enable", friendlyName, id, result);
+                        errors.Add(errMsg);
                         remainingIds.Add(id);
+                        remainingRecords.Add(CreateOrUpdateRecord(
+                            state,
+                            id,
+                            friendlyName,
+                            query.Device?.Status ?? "Disabled",
+                            result.ExitCode,
+                            errMsg));
+                        continue;
+                    }
+
+                    // Re-verify live status after pnputil /enable-device returns 0
+                    DeviceQueryOutcome postQuery = QuerySingleDevice(id);
+                    if (postQuery.QuerySucceeded && postQuery.Device != null &&
+                        string.Equals(postQuery.Device.Status, "Disabled", StringComparison.OrdinalIgnoreCase))
+                    {
+                        string verifyErr = $"pnputil /enable-device returned exit code 0 for '{friendlyName}' ({id}), but Windows still reports the device status as Disabled.";
+                        errors.Add(verifyErr);
+                        remainingIds.Add(id);
+                        remainingRecords.Add(CreateOrUpdateRecord(
+                            state,
+                            id,
+                            friendlyName,
+                            postQuery.Device.Status,
+                            0,
+                            verifyErr));
                     }
                 }
                 catch (Exception ex)
                 {
-                    errors.Add($"Failed re-enabling camera '{id}': {ex.Message}");
+                    string exErr = $"Failed re-enabling camera '{friendlyName}' ({id}): {ex.Message}";
+                    errors.Add(exErr);
                     remainingIds.Add(id);
+                    remainingRecords.Add(CreateOrUpdateRecord(
+                        state,
+                        id,
+                        friendlyName,
+                        query.Device?.Status ?? "Unknown",
+                        lastRestoreExitCode: null,
+                        lastRestoreError: exErr));
                 }
             }
 
             state.DisabledCameraInstanceIds = remainingIds;
+            state.DisabledCameraDevices = remainingRecords;
+            SyncLegacyCameraFlag(state);
             _stateStore.Save(state);
         }
 
@@ -449,6 +719,7 @@ public sealed class PrivacyController : IDisposable
         var warnings = new List<string>();
         var errors = new List<string>();
         var backupFailures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var newlyBackedUpKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         if (block)
         {
@@ -466,6 +737,7 @@ public sealed class PrivacyController : IDisposable
 
                         state.OriginalRegistryValues[setting.BackupKey] =
                             RegistryValueBackup.FromSnapshot(current);
+                        newlyBackedUpKeys.Add(setting.BackupKey);
                     }
                     catch (Exception ex)
                     {
@@ -475,7 +747,20 @@ public sealed class PrivacyController : IDisposable
                 }
             }
 
-            _stateStore.Save(state);
+            try
+            {
+                _stateStore.Save(state);
+            }
+            catch (Exception ex)
+            {
+                foreach (string key in newlyBackedUpKeys)
+                {
+                    state.OriginalRegistryValues.Remove(key);
+                }
+
+                errors.Add($"Could not persist original Windows values before applying changes; no settings were modified: {ex.Message}");
+                return (warnings, errors);
+            }
 
             foreach (var setting in settings)
             {
@@ -495,9 +780,16 @@ public sealed class PrivacyController : IDisposable
                 }
                 catch (Exception ex)
                 {
+                    if (newlyBackedUpKeys.Contains(setting.BackupKey))
+                    {
+                        state.OriginalRegistryValues.Remove(setting.BackupKey);
+                    }
+
                     errors.Add($"Could not apply '{setting.Name}': {ex.Message}");
                 }
             }
+
+            _stateStore.Save(state);
         }
         else
         {
@@ -548,6 +840,18 @@ public sealed class PrivacyController : IDisposable
                 {
                     try
                     {
+                        RegistrySnapshotValue current = _registry.ReadValue(
+                            setting.Hive,
+                            setting.SubKeyPath,
+                            setting.ValueName,
+                            setting.ValueType);
+
+                        if (!current.Existed || !ValuesEqual(current.Value, setting.BlockedValue, setting.ValueType))
+                        {
+                            // Already restored or modified outside PrivacyShield; preserve current value.
+                            continue;
+                        }
+
                         _registry.SetValue(
                             setting.Hive,
                             setting.SubKeyPath,
@@ -570,23 +874,174 @@ public sealed class PrivacyController : IDisposable
         return (warnings, errors);
     }
 
-    private List<CameraDeviceInfo> EnumerateConnectedCameras(IReadOnlyCollection<string> managedDisabledIds)
+    private List<CameraDeviceInfo> EnumerateCameras(
+        bool includeDisconnected,
+        IReadOnlyCollection<string> managedDisabledIds,
+        IReadOnlyCollection<ManagedCameraDeviceRecord> managedRecords)
     {
+        string[] args = includeDisconnected
+            ? new[] { "/enum-devices", "/class", "Camera" }
+            : new[] { "/enum-devices", "/class", "Camera", "/connected" };
+
         CommandResult result = _processRunner.Run(
             "pnputil.exe",
             CommandTimeoutMilliseconds,
-            "/enum-devices",
-            "/class",
-            "Camera",
-            "/connected");
+            args);
 
         if (result.ExitCode != 0)
         {
-            string detail = string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error;
+            string detail = CameraDeviceParser.FormatPnputilOutput(result);
             throw new InvalidOperationException($"pnputil exited with code {result.ExitCode}. {detail}".Trim());
         }
 
-        return CameraDeviceParser.ParsePnputilOutput(result.Output, managedDisabledIds);
+        return CameraDeviceParser.ParsePnputilOutput(result.Output, managedDisabledIds, managedRecords);
+    }
+
+    private Dictionary<string, CameraDeviceInfo> BuildKnownCameraLookup(ShieldState state)
+    {
+        var map = new Dictionary<string, CameraDeviceInfo>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            foreach (CameraDeviceInfo cam in EnumerateCameras(
+                includeDisconnected: true,
+                state.DisabledCameraInstanceIds,
+                state.DisabledCameraDevices))
+            {
+                map[cam.InstanceId] = cam;
+            }
+        }
+        catch
+        {
+            // Best-effort lookup only
+        }
+
+        return map;
+    }
+
+    private static string GetBestFriendlyName(
+        string id,
+        ShieldState state,
+        IReadOnlyDictionary<string, CameraDeviceInfo> knownById)
+    {
+        if (knownById.TryGetValue(id, out var live) && !string.IsNullOrWhiteSpace(live.FriendlyName))
+        {
+            return live.FriendlyName;
+        }
+
+        ManagedCameraDeviceRecord? saved = state.DisabledCameraDevices
+            .FirstOrDefault(d => string.Equals(d.InstanceId, id, StringComparison.OrdinalIgnoreCase));
+        if (saved != null && !string.IsNullOrWhiteSpace(saved.FriendlyName))
+        {
+            return saved.FriendlyName;
+        }
+
+        return id;
+    }
+
+    private readonly record struct DeviceQueryOutcome(bool QuerySucceeded, CameraDeviceInfo? Device);
+
+    private DeviceQueryOutcome QuerySingleDevice(string instanceId)
+    {
+        try
+        {
+            CommandResult result = _processRunner.Run(
+                "pnputil.exe",
+                CommandTimeoutMilliseconds,
+                "/enum-devices",
+                "/instanceid",
+                instanceId);
+
+            if (result.ExitCode != 0)
+            {
+                return new DeviceQueryOutcome(false, null);
+            }
+
+            List<CameraDeviceInfo> parsed = CameraDeviceParser.ParsePnputilOutput(result.Output);
+            CameraDeviceInfo? exact = parsed.FirstOrDefault(d =>
+                string.Equals(d.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+
+            return new DeviceQueryOutcome(true, exact);
+        }
+        catch
+        {
+            return new DeviceQueryOutcome(false, null);
+        }
+    }
+
+    private static string BuildPnputilFailureMessage(
+        string verb,
+        string friendlyName,
+        string instanceId,
+        CommandResult result)
+    {
+        string codeMeaning = CameraDeviceParser.DescribePnputilExitCode(result.ExitCode);
+        string detail = CameraDeviceParser.FormatPnputilOutput(result);
+        string namePart = string.Equals(friendlyName, instanceId, StringComparison.OrdinalIgnoreCase)
+            ? $"'{instanceId}'"
+            : $"'{friendlyName}' ({instanceId})";
+
+        return string.IsNullOrWhiteSpace(detail)
+            ? $"Could not {verb} camera {namePart}. Exit code: {result.ExitCode} ({codeMeaning})."
+            : $"Could not {verb} camera {namePart}. Exit code: {result.ExitCode} ({codeMeaning}). Windows output: {detail}";
+    }
+
+    private static void UpsertManagedCameraRecord(
+        ShieldState state,
+        string instanceId,
+        string friendlyName,
+        string? lastKnownStatus,
+        int? lastRestoreExitCode,
+        string? lastRestoreError,
+        bool setDisabledTimestamp = false)
+    {
+        ManagedCameraDeviceRecord? existing = state.DisabledCameraDevices
+            .FirstOrDefault(d => string.Equals(d.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+
+        if (existing == null)
+        {
+            existing = new ManagedCameraDeviceRecord
+            {
+                InstanceId = instanceId,
+                DisabledAtUtc = setDisabledTimestamp ? DateTimeOffset.UtcNow : null
+            };
+            state.DisabledCameraDevices.Add(existing);
+        }
+
+        existing.FriendlyName = string.IsNullOrWhiteSpace(friendlyName) ? instanceId : friendlyName;
+        existing.LastKnownStatus = lastKnownStatus;
+        existing.LastRestoreExitCode = lastRestoreExitCode;
+        existing.LastRestoreError = lastRestoreError;
+        if (setDisabledTimestamp && existing.DisabledAtUtc == null)
+        {
+            existing.DisabledAtUtc = DateTimeOffset.UtcNow;
+        }
+    }
+
+    private static ManagedCameraDeviceRecord CreateOrUpdateRecord(
+        ShieldState state,
+        string instanceId,
+        string friendlyName,
+        string? lastKnownStatus,
+        int? lastRestoreExitCode,
+        string? lastRestoreError)
+    {
+        ManagedCameraDeviceRecord? existing = state.DisabledCameraDevices
+            .FirstOrDefault(d => string.Equals(d.InstanceId, instanceId, StringComparison.OrdinalIgnoreCase));
+
+        return new ManagedCameraDeviceRecord
+        {
+            InstanceId = instanceId,
+            FriendlyName = string.IsNullOrWhiteSpace(friendlyName) ? instanceId : friendlyName,
+            LastKnownStatus = lastKnownStatus,
+            LastRestoreExitCode = lastRestoreExitCode,
+            LastRestoreError = lastRestoreError,
+            DisabledAtUtc = existing?.DisabledAtUtc
+        };
+    }
+
+    private static void SyncLegacyCameraFlag(ShieldState state)
+    {
+        state.CameraBlocked = state.CameraAppAccessBlocked || state.DisabledCameraInstanceIds.Count > 0;
     }
 
     private static bool ValuesEqual(object? actual, object expected, RegistryValueType kind)
@@ -610,3 +1065,4 @@ public sealed class PrivacyController : IDisposable
         _gate.Dispose();
     }
 }
+
