@@ -11,6 +11,7 @@ internal sealed class FakeRegistryService : IRegistryService
         new(StringComparer.OrdinalIgnoreCase);
 
     public bool IsAdmin { get; set; } = true;
+    public HashSet<string> FailOnReadKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> FailOnSetKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> FailOnDeleteKeys { get; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -40,6 +41,12 @@ internal sealed class FakeRegistryService : IRegistryService
 
     public RegistrySnapshotValue ReadValue(RegistryHiveKind hive, string subKeyPath, string valueName, RegistryValueType expectedKind)
     {
+        string key = KeyOf(hive, subKeyPath, valueName);
+        if (FailOnReadKeys.Contains(key))
+        {
+            throw new InvalidOperationException($"Simulated registry read failure for {key}");
+        }
+
         if (_store.TryGetValue(KeyOf(hive, subKeyPath, valueName), out var entry))
         {
             return new RegistrySnapshotValue(true, entry.Kind, entry.Value);

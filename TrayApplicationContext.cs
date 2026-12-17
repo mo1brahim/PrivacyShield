@@ -130,6 +130,24 @@ internal sealed class TrayApplicationContext : ApplicationContext
                 SetMinimizeToTray,
                 ExitApplication);
 
+            try
+            {
+                if (WindowsRegistryService.RefreshStartupPath(Application.ExecutablePath))
+                {
+                    _mainForm.RecordStartupInfo(
+                        "Startup Setting",
+                        "Updated the startup shortcut to the current PrivacyShield executable path.",
+                        ActivityLevel.Info);
+                }
+            }
+            catch (Exception exception)
+            {
+                _mainForm.RecordStartupInfo(
+                    "Startup Setting",
+                    $"Could not update the saved startup path. {exception.Message}",
+                    ActivityLevel.Warning);
+            }
+
             if (!string.IsNullOrWhiteSpace(_startupWarning))
             {
                 _mainForm.ShowBanner(_startupWarning, ActivityLevel.Warning);

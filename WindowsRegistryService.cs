@@ -121,6 +121,53 @@ internal sealed class WindowsRegistryService : IRegistryService
         return key?.GetValue(AppName) != null;
     }
 
+    public static bool RefreshStartupPath(string executablePath)
+    {
+        using RegistryKey? key = Registry.CurrentUser.OpenSubKey(StartupRunKey, writable: true);
+        if (key == null)
+        {
+            return false;
+        }
+
+        string? command = key.GetValue(
+            AppName,
+            null,
+            RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+        if (string.IsNullOrWhiteSpace(command))
+        {
+            return false;
+        }
+
+        string configuredPath = ExtractExecutablePath(command);
+        string currentPath = Path.GetFullPath(executablePath);
+        if (string.Equals(
+            Path.GetFullPath(configuredPath),
+            currentPath,
+            StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        key.SetValue(AppName, $"\"{currentPath}\"");
+        return true;
+    }
+
+    private static string ExtractExecutablePath(string command)
+    {
+        string value = command.Trim();
+        if (value.StartsWith("\"", StringComparison.Ordinal))
+        {
+            int endQuote = value.IndexOf('"', 1);
+            if (endQuote > 1)
+            {
+                return value[1..endQuote];
+            }
+        }
+
+        int extension = value.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+        return extension >= 0 ? value[..(extension + 4)] : value;
+    }
+
     public static void SetStartupEnabled(bool enabled, string executablePath)
     {
         using RegistryKey key = Registry.CurrentUser.OpenSubKey(StartupRunKey, writable: true)

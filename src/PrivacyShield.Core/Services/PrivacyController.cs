@@ -448,6 +448,7 @@ public sealed class PrivacyController : IDisposable
     {
         var warnings = new List<string>();
         var errors = new List<string>();
+        var backupFailures = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         if (block)
         {
@@ -468,7 +469,8 @@ public sealed class PrivacyController : IDisposable
                     }
                     catch (Exception ex)
                     {
-                        warnings.Add($"Could not back up original value for '{setting.Name}': {ex.Message}");
+                        backupFailures.Add(setting.BackupKey);
+                        errors.Add($"Could not back up original value for '{setting.Name}'; the setting was not changed: {ex.Message}");
                     }
                 }
             }
@@ -477,6 +479,11 @@ public sealed class PrivacyController : IDisposable
 
             foreach (var setting in settings)
             {
+                if (backupFailures.Contains(setting.BackupKey))
+                {
+                    continue;
+                }
+
                 try
                 {
                     _registry.SetValue(
