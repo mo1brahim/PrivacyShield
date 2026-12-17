@@ -7,7 +7,7 @@ PrivacyShield is a lightweight Windows 11 desktop and system-tray utility for ma
 - **Ready-to-Run Executable:** Distributed as a self-contained `PrivacyShield.exe` for Windows 11 (x64). No .NET runtime installation or external setup is required.
 - **Visible Dashboard + System Tray:** Opens directly to a modern Light/Dark Windows 11 interface with dedicated sections for **Dashboard**, **Microphone**, **Camera**, **Windows Privacy**, **Activity Log**, and **Settings**.
 - **Microphone Control:** Blocks or restores Windows app-access permissions for microphones without altering microphone volume or mute state.
-- **Camera Control:** Blocks or restores Windows camera app-access permissions and disables or re-enables connected Camera-class devices via `pnputil.exe`.
+- **Camera Control:** Tracks Windows camera app permissions separately from physical Camera-class devices. Devices disabled by PrivacyShield stay in a retryable restore list until Windows confirms they are enabled.
 - **Windows Privacy & Telemetry:** Manages Windows location access, Advertising ID, `AllowTelemetry` policy, and Activity History publishing (`PublishUserActivities`).
 - **True Backup & Restore:** Captures your existing Windows Registry values (including whether a key originally existed and its exact type) before making changes, and restores them when turned off—without overwriting manual changes you made outside PrivacyShield.
 - **Verified System State:** Reads live Windows Registry values and connected camera devices so you can compare PrivacyShield's state against the actual Windows configuration.
@@ -60,7 +60,7 @@ PrivacyShield is a lightweight Windows 11 desktop and system-tray utility for ma
 - **Manual External Edits:** If you manually change a setting in Windows Settings or Registry Editor after PrivacyShield blocked it, PrivacyShield detects the external change during restore and skips overwriting your manual choice (logging a warning).
 - **Legacy State Upgrade:** If you upgraded from an earlier version of PrivacyShield without saved original values, turning protection off sets standard Windows defaults (`Allow` / `1`) and logs a notice.
 - **Windows Edition Limits:** Setting `AllowTelemetry` to `0` (Security/Off) is fully enforced only on Windows Enterprise/Education editions; Windows Home and Pro may still send basic required diagnostic data.
-- **Camera Device Disabling:** Uses `pnputil.exe` for devices in the `Camera` class. If a camera driver refuses to disable/enable or is unplugged, PrivacyShield reports the error and keeps the pending device ID so you can retry later.
+- **Camera Device Disabling:** Uses `pnputil.exe` for devices in the `Camera` class. PrivacyShield verifies a device's status after an enable request. If a driver rejects the request, a device is unplugged, or Windows reports it remains disabled, the app preserves the device ID and error for retry. Dismissing a pending device only removes PrivacyShield's reminder; it does not enable the device.
 - **Windows Services:** PrivacyShield intentionally does **not** modify Windows service startup types.
 
 ## Security Considerations
@@ -72,7 +72,8 @@ PrivacyShield is a lightweight Windows 11 desktop and system-tray utility for ma
 ## Troubleshooting
 
 - **"Access denied" or Registry Errors:** Ensure you approved the UAC administrator prompt when launching `PrivacyShield.exe`.
-- **Camera Device Still Active or Fails to Re-enable:** Open the **Camera** tab and click **Refresh Devices** to inspect device status, or check Windows **Device Manager** under **Cameras**.
+- **Camera Fails to Re-enable / Exit Code 50:** Windows reports that the device or driver does not support the requested operation. Open **Device Manager > Cameras**, enable the device if Windows offers that action, and reconnect it if it is a USB camera. Then return to PrivacyShield, click **Refresh Devices**, and use **Retry Restore Camera**. The app keeps the device pending until Windows reports it enabled. If you dismiss the pending entry, PrivacyShield stops tracking it but the device may remain disabled.
+- **Camera Device Still Active:** Open the **Camera** tab and click **Refresh Devices** to compare app-access permission with physical device status.
 - **Corrupted State File Warning:** PrivacyShield automatically backs up unreadable `state.json` files in `%APPDATA%\PrivacyShield\` and starts safely without crashing.
 
 ## Build and Test (Developers)
@@ -99,3 +100,4 @@ The standalone executable is written to `publish\win-x64\PrivacyShield.exe`.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
