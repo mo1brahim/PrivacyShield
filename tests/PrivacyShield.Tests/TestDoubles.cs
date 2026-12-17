@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using PrivacyShield.Core.Models;
 using PrivacyShield.Core.Services;
 
@@ -94,3 +95,30 @@ internal sealed class FakeProcessRunner : IProcessRunner
         return new CommandResult(0, string.Empty, string.Empty);
     }
 }
+
+internal sealed class ConfigurableStateStore : IStateStore
+{
+    private readonly IStateStore _inner;
+
+    public ConfigurableStateStore(IStateStore inner)
+    {
+        _inner = inner;
+    }
+
+    public bool FailOnSave { get; set; }
+
+    public string StateFilePath => _inner.StateFilePath;
+
+    public StateLoadResult Load() => _inner.Load();
+
+    public void Save(ShieldState state)
+    {
+        if (FailOnSave)
+        {
+            throw new IOException("Simulated state persistence failure.");
+        }
+
+        _inner.Save(state);
+    }
+}
+
