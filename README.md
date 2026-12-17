@@ -30,7 +30,7 @@ PrivacyShield is a lightweight Windows 11 desktop and system-tray utility for ma
    ```
    The two hash values must match.
 4. Double-click `PrivacyShield.exe` and approve the Windows Administrator (UAC) prompt.
-4. The PrivacyShield window opens automatically, and a shield icon appears in the Windows system tray.
+5. The PrivacyShield window opens automatically, and a shield icon appears in the Windows system tray.
 
 > **SmartScreen Notice:** `PrivacyShield.exe` is currently not code-signed. If Windows SmartScreen displays an unrecognized app warning, verify that you downloaded the file from the official GitHub Releases page for this repository before choosing whether to run it.
 
