@@ -148,16 +148,16 @@ internal sealed class WindowsRegistryService : IRegistryService
             return false;
         }
 
-        key.SetValue(AppName, $"\\\"{currentPath}\\\"");
+        key.SetValue(AppName, $"\"{currentPath}\"");
         return true;
     }
 
     private static string ExtractExecutablePath(string command)
     {
         string value = command.Trim();
-        if (value.StartsWith("\\\"", StringComparison.Ordinal))
+        if (value.StartsWith("\"", StringComparison.Ordinal))
         {
-            int endQuote = value.IndexOf('\\\"', 1);
+            int endQuote = value.IndexOf('"', 1);
             if (endQuote > 1)
             {
                 return value[1..endQuote];
