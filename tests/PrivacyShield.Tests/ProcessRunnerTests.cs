@@ -35,11 +35,11 @@ public sealed class ProcessRunnerTests
         var runner = new ProcessRunner();
 
         CommandResult result = RuntimeInformation.IsOSPlatform(OSPlatform.Windows)
-            ? runner.Run("powershell.exe", 5000, "-NoProfile", "-Command", "Write-Output $args[0]", usbId)
+            ? runner.Run("cmd.exe", 5000, "/d", "/c", $"echo \"{usbId}\"")
             : runner.Run("/bin/sh", 5000, "-c", "printf '%s' \"$1\"", "sh", usbId);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Equal(usbId, result.Output.Trim());
+        Assert.Equal(usbId, result.Output.Trim().Trim('"'));
     }
 
     [Fact]

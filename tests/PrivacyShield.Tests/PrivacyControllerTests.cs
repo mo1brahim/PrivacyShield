@@ -161,7 +161,8 @@ public sealed class PrivacyControllerTests : IDisposable
         // CAM_1 disables, CAM_2 fails -> CAM_1 must still be saved in DisabledCameraInstanceIds
         OperationResult disableResult = await controller.SetCameraAsync(state, block: true);
         Assert.False(disableResult.Success);
-        Assert.False(state.CameraBlocked);
+        Assert.True(state.CameraAppAccessBlocked);
+        Assert.True(state.CameraBlocked);
         Assert.Single(state.DisabledCameraInstanceIds);
         Assert.Equal("CAM_1", state.DisabledCameraInstanceIds[0]);
 
