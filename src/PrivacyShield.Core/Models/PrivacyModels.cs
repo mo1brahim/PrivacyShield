@@ -81,22 +81,27 @@ public sealed class RegistryValueBackup
 
 public sealed class ShieldState
 {
-    public const int CurrentVersion = 2;
+    public const int CurrentVersion = 3;
 
     public int Version { get; set; } = CurrentVersion;
     public bool MicBlocked { get; set; }
+    public bool CameraAppAccessBlocked { get; set; }
     public bool CameraBlocked { get; set; }
     public bool TrackingBlocked { get; set; }
     public List<string> DisabledCameraInstanceIds { get; set; } = new();
+    public List<ManagedCameraDeviceRecord> DisabledCameraDevices { get; set; } = new();
     public Dictionary<string, RegistryValueBackup> OriginalRegistryValues { get; set; } = new(StringComparer.OrdinalIgnoreCase);
     public ThemePreference Theme { get; set; } = ThemePreference.Light;
     public bool MinimizeToTrayOnClose { get; set; } = true;
 
     [JsonIgnore]
-    public bool IsAnyActive => MicBlocked || CameraBlocked || TrackingBlocked;
+    public bool HasPendingCameraDevices => DisabledCameraInstanceIds.Count > 0;
 
     [JsonIgnore]
-    public bool IsFullShield => MicBlocked && CameraBlocked && TrackingBlocked;
+    public bool IsAnyActive => MicBlocked || CameraAppAccessBlocked || HasPendingCameraDevices || TrackingBlocked || OriginalRegistryValues.Count > 0;
+
+    [JsonIgnore]
+    public bool IsFullShield => MicBlocked && CameraAppAccessBlocked && TrackingBlocked;
 
     public ShieldState Clone()
     {
@@ -104,11 +109,13 @@ public sealed class ShieldState
         {
             Version = Version,
             MicBlocked = MicBlocked,
+            CameraAppAccessBlocked = CameraAppAccessBlocked,
             CameraBlocked = CameraBlocked,
             TrackingBlocked = TrackingBlocked,
             Theme = Theme,
             MinimizeToTrayOnClose = MinimizeToTrayOnClose,
             DisabledCameraInstanceIds = new List<string>(DisabledCameraInstanceIds),
+            DisabledCameraDevices = DisabledCameraDevices.ConvertAll(d => d.Clone()),
             OriginalRegistryValues = new Dictionary<string, RegistryValueBackup>(StringComparer.OrdinalIgnoreCase)
         };
 
@@ -127,6 +134,26 @@ public sealed class ShieldState
     }
 }
 
+public sealed class ManagedCameraDeviceRecord
+{
+    public string InstanceId { get; set; } = string.Empty;
+    public string FriendlyName { get; set; } = string.Empty;
+    public string? LastKnownStatus { get; set; }
+    public int? LastRestoreExitCode { get; set; }
+    public string? LastRestoreError { get; set; }
+    public DateTimeOffset? DisabledAtUtc { get; set; }
+
+    public ManagedCameraDeviceRecord Clone() => new()
+    {
+        InstanceId = InstanceId,
+        FriendlyName = FriendlyName,
+        LastKnownStatus = LastKnownStatus,
+        LastRestoreExitCode = LastRestoreExitCode,
+        LastRestoreError = LastRestoreError,
+        DisabledAtUtc = DisabledAtUtc
+    };
+}
+
 public sealed record StateLoadResult(
     ShieldState State,
     string? WarningMessage);
@@ -135,7 +162,13 @@ public sealed record CameraDeviceInfo(
     string InstanceId,
     string FriendlyName,
     string Status,
-    bool IsManagedDisabled);
+    bool IsManagedDisabled,
+    string? ProblemCode = null,
+    string? ProblemStatus = null,
+    bool IsDisconnected = false,
+    bool IsMissingFromSystem = false,
+    int? LastRestoreExitCode = null,
+    string? LastRestoreError = null);
 
 public sealed record SystemSettingStatus(
     string Name,
@@ -151,7 +184,8 @@ public sealed record SystemPrivacySnapshot(
     bool IsAdministrator,
     IReadOnlyList<SystemSettingStatus> Settings,
     IReadOnlyList<CameraDeviceInfo> ConnectedCameras,
-    string? CameraEnumerationError);
+    string? CameraEnumerationError,
+    IReadOnlyList<CameraDeviceInfo>? MissingManagedCameras = null);
 
 public sealed record OperationResult(
     bool Success,
@@ -159,7 +193,8 @@ public sealed record OperationResult(
     string Summary,
     IReadOnlyList<string> Warnings,
     IReadOnlyList<string> Errors,
-    DateTimeOffset Timestamp)
+    DateTimeOffset Timestamp,
+    string? NextStep = null)
 {
     public ActivityLevel Level =>
         !Success ? ActivityLevel.Error :
@@ -174,3 +209,4 @@ public sealed record ActivityEntry(
     string Details);
 
 public sealed record CommandResult(int ExitCode, string Output, string Error);
+
