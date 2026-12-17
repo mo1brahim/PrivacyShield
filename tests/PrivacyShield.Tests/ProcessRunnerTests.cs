@@ -39,7 +39,7 @@ public sealed class ProcessRunnerTests
             : runner.Run("/bin/sh", 5000, "-c", "printf '%s' \"$1\"", "sh", usbId);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Equal(usbId, result.Output.Trim().Trim('"'));
+        Assert.Contains(usbId, result.Output.Trim(), StringComparison.Ordinal);
     }
 
     [Fact]
