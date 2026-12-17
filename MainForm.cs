@@ -1137,7 +1137,7 @@ internal sealed class MainForm : Form
             }
         };
 
-        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.0";
+        string version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.1.2";
         var aboutLbl = new Label
         {
             Text = $"PrivacyShield v{version}\nState file: {_stateFilePath}\nLicense: MIT (https://github.com/mo1brahim/PrivacyShield)",

@@ -22,9 +22,15 @@ PrivacyShield is a lightweight Windows 11 desktop and system-tray utility for ma
 ## Download and Run
 
 1. Open the [latest release](https://github.com/mo1brahim/PrivacyShield/releases/latest) on GitHub.
-2. Download **`PrivacyShield.exe`**.
-3. Double-click `PrivacyShield.exe` and approve the Windows Administrator (UAC) prompt.
-4. The PrivacyShield window opens automatically, and a shield icon appears in the Windows system tray.
+2. Download **`PrivacyShield.exe`** and the optional **`PrivacyShield.exe.sha256`** checksum file.
+3. (Optional) Verify the download in PowerShell from the download folder:
+   ```powershell
+   (Get-FileHash .\PrivacyShield.exe -Algorithm SHA256).Hash.ToLower()
+   Get-Content .\PrivacyShield.exe.sha256
+   ```
+   The two hash values must match.
+4. Double-click `PrivacyShield.exe` and approve the Windows Administrator (UAC) prompt.
+5. The PrivacyShield window opens automatically, and a shield icon appears in the Windows system tray.
 
 > **SmartScreen Notice:** `PrivacyShield.exe` is currently not code-signed. If Windows SmartScreen displays an unrecognized app warning, verify that you downloaded the file from the official GitHub Releases page for this repository before choosing whether to run it.
 
